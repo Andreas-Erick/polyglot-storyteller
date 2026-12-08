@@ -188,6 +188,41 @@ export function createGeminiCaller(apiKey: string, model: string, options: Gemin
   };
 }
 
+/** Gemini models that are not text generators the app could use (images, speech, embeddings, live audio…). */
+const NOT_FOR_STORIES = /(embedding|tts|image|audio|live|aqa|robotics|computer-use|veo|imagen|lyria|banana)/i;
+
+interface GeminiModelList {
+  models?: { name?: string; displayName?: string; supportedGenerationMethods?: string[] }[];
+  nextPageToken?: string;
+}
+
+/** The text models this key can use, as the API reports them now. */
+export async function listGeminiModels(apiKey: string, options: GeminiOptions = {}): Promise<{ id: string; label: string }[]> {
+  const send = options.fetch ?? ((url, init) => fetch(url, init));
+  const found: { id: string; label: string }[] = [];
+  try {
+    let pageToken = '';
+    // Pages until the API stops returning a token; capped so a misbehaving reply cannot loop forever.
+    for (let page = 0; page < 20; page++) {
+      const query = `pageSize=1000${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
+      const response = await send(`${API}/models?${query}`, { headers: { 'x-goog-api-key': apiKey } });
+      if (!response.ok) throw httpError(response.status, await readError(response));
+      const body = (await response.json()) as GeminiModelList;
+      for (const model of body.models ?? []) {
+        const id = (model.name ?? '').replace(/^models\//, '');
+        if (!id.startsWith('gemini-') || NOT_FOR_STORIES.test(id)) continue;
+        if (!model.supportedGenerationMethods?.includes('generateContent')) continue;
+        if (!found.some((f) => f.id === id)) found.push({ id, label: model.displayName || id });
+      }
+      if (!body.nextPageToken) break;
+      pageToken = body.nextPageToken;
+    }
+  } catch (error) {
+    throw toGeminiError(error);
+  }
+  return found;
+}
+
 /** Checks that the key works and can see the model. Costs nothing. */
 export async function verifyGeminiKey(apiKey: string, model: string, options: GeminiOptions = {}): Promise<void> {
   const send = options.fetch ?? ((url, init) => fetch(url, init));

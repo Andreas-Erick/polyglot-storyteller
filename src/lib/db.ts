@@ -51,6 +51,7 @@ const SETTINGS_KEY = 'polyglot-storyteller.settings';
 export const DEFAULT_SETTINGS: Settings = {
   apiKey: '',
   geminiKey: '',
+  remoteModels: {},
   model: DEFAULT_MODEL,
   interests: [],
   onboarded: false,

@@ -3,7 +3,7 @@ import { dictionaryLink } from '../src/lib/dictionary';
 import { tokenize, wordIndexes } from '../src/lib/tokenize';
 import { chunkByWords } from '../src/lib/ai/pipeline';
 import { authorPrompt, numberedText, plainStory } from '../src/lib/ai/prompts';
-import { activeKey, MODELS, PROVIDERS, providerOf, starterTopics } from '../src/lib/catalog';
+import { activeKey, estimateCost, modelChoices, modelInfo, MODELS, PROVIDERS, providerOf, starterTopics } from '../src/lib/catalog';
 
 describe('tokenize', () => {
   it('rebuilds the sentence exactly from its tokens', () => {
@@ -158,5 +158,27 @@ describe('providers', () => {
     expect(activeKey({ ...keys, model: 'claude-opus-5-5' })).toBe('claude-key');
     expect(activeKey({ ...keys, model: 'gemini-4-carbon' })).toBe('gemini-key');
     expect(activeKey({ apiKey: 'claude-key', geminiKey: '', model: 'gemini-4-carbon' })).toBe('');
+  });
+});
+
+describe('model list', () => {
+  const geminiIds = MODELS.filter((m) => m.provider === 'gemini').map((m) => m.id);
+
+  it('offers the catalogue as it is until the provider has been asked', () => {
+    expect(modelChoices('gemini').map((m) => [m.id, m.status])).toEqual(geminiIds.map((id) => [id, 'listed']));
+  });
+
+  it('adds models the provider reports, and marks catalogue models it no longer offers', () => {
+    const remote = [...geminiIds.slice(1), 'gemini-5-preview'].map((id) => ({ id, label: id.toUpperCase() }));
+    const choices = modelChoices('gemini', remote);
+    expect(choices.find((m) => m.id === geminiIds[0])?.status).toBe('gone');
+    expect(choices.at(-1)).toMatchObject({ id: 'gemini-5-preview', label: 'GEMINI-5-PREVIEW', status: 'new', provider: 'gemini' });
+    expect(choices.filter((m) => m.status === 'listed')).toHaveLength(geminiIds.length - 1);
+  });
+
+  it('knows no price for a model outside the catalogue instead of borrowing one', () => {
+    expect(estimateCost('gemini-5-preview', { input: 1_000_000, output: 0 })).toBeNull();
+    expect(estimateCost('gemini-4-neon', { input: 1_000_000, output: 1_000_000 })).toBe(18);
+    expect(modelInfo('gemini-5-preview')).toMatchObject({ label: 'gemini-5-preview', provider: 'gemini' });
   });
 });

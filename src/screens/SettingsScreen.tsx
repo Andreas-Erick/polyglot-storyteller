@@ -1,15 +1,80 @@
 import { ApiKeyField } from '../components/ApiKeyField';
 import { ConfirmButton, Icon, InterestPicker, Screen } from '../components/parts';
 import { ProviderSwitch } from '../components/ProviderSwitch';
-import { MODELS, PROVIDERS, providerOf } from '../lib/catalog';
+import { useState } from 'react';
+import { PROVIDER_API } from '../lib/ai/providers';
+import { keyOf, modelChoices, PROVIDERS, providerOf, type Provider } from '../lib/catalog';
 import { useStore } from '../lib/store';
 import { go } from '../router';
+
+function ModelRow({ id, label, blurb, gone = false }: { id: string; label: string; blurb: string; gone?: boolean }) {
+  const selected = useStore((s) => s.settings.model === id);
+  const updateSettings = useStore((s) => s.updateSettings);
+  return (
+    <label className={`list-row radio${selected ? ' on' : ''}${gone ? ' gone' : ''}`}>
+      <input type="radio" name="model" checked={selected} disabled={gone && !selected} onChange={() => updateSettings({ model: id })} />
+      <span className="list-text">
+        <strong>{label}</strong>
+        <span className="muted small">
+          {gone ? (selected ? 'No longer offered by the provider. Pick another model.' : 'No longer offered by the provider.') : blurb}
+        </span>
+      </span>
+      <span className="radio-dot" aria-hidden="true" />
+    </label>
+  );
+}
+
+/** Asks the provider which models the saved key can use now, so new models can be picked and retired ones are marked. */
+function RefreshModels({ provider }: { provider: Provider }) {
+  const settings = useStore((s) => s.settings);
+  const updateSettings = useStore((s) => s.updateSettings);
+  const [state, setState] = useState<{ busy: boolean; message: string; error: boolean }>({ busy: false, message: '', error: false });
+  const key = keyOf(settings, provider);
+  const name = PROVIDERS[provider].name;
+
+  const refresh = async () => {
+    setState({ busy: true, message: '', error: false });
+    try {
+      const before = new Set(modelChoices(provider, settings.remoteModels[provider]).map((m) => m.id));
+      const remote = await PROVIDER_API[provider].listModels(key);
+      if (remote.length === 0) throw new Error(`${name} reported no models for this key.`);
+      // Read the settings again: they may have changed while the request was out.
+      const latest = useStore.getState().settings;
+      updateSettings({ remoteModels: { ...latest.remoteModels, [provider]: remote } });
+      const after = modelChoices(provider, remote);
+      const added = after.filter((m) => !before.has(m.id)).length;
+      const gone = after.filter((m) => m.status === 'gone').length;
+      const parts = [added ? `${added} new` : 'no new models', gone ? `${gone} no longer offered` : ''].filter(Boolean);
+      setState({ busy: false, message: `Up to date: ${parts.join(', ')}.`, error: false });
+    } catch (failure) {
+      setState({ busy: false, message: failure instanceof Error ? failure.message : 'The list could not be loaded.', error: true });
+    }
+  };
+
+  return (
+    <div className="refresh-models">
+      <button type="button" className="btn small" onClick={() => void refresh()} disabled={!key || state.busy}>
+        <Icon name="refresh" size={17} />
+        {state.busy ? 'Checking…' : 'Refresh list'}
+      </button>
+      {!key && <span className="hint">Add a {name} key first.</span>}
+      {state.message && (
+        <span className={state.error ? 'error small' : 'hint'} role="status">
+          {state.message}
+        </span>
+      )}
+    </div>
+  );
+}
 
 export function SettingsScreen() {
   const settings = useStore((s) => s.settings);
   const updateSettings = useStore((s) => s.updateSettings);
   const eraseEverything = useStore((s) => s.eraseEverything);
   const provider = providerOf(settings.model);
+  const choices = modelChoices(provider, settings.remoteModels[provider]);
+  const listed = choices.filter((m) => m.status !== 'new');
+  const extra = choices.filter((m) => m.status === 'new');
 
   return (
     <Screen className="settings">
@@ -26,21 +91,25 @@ export function SettingsScreen() {
       </section>
 
       <section className="group">
-        <h2 className="group-title">
-          Model
-        </h2>
+        <div className="group-head">
+          <h2 className="group-title">Model</h2>
+          <RefreshModels key={provider} provider={provider} />
+        </div>
         <div className="card list" role="radiogroup" aria-label="Model">
-          {MODELS.filter((model) => model.provider === provider).map((model) => (
-            <label key={model.id} className={`list-row radio${settings.model === model.id ? ' on' : ''}`}>
-              <input type="radio" name="model" checked={settings.model === model.id} onChange={() => updateSettings({ model: model.id })} />
-              <span className="list-text">
-                <strong>{model.label}</strong>
-                <span className="muted small">{model.blurb}</span>
-              </span>
-              <span className="radio-dot" aria-hidden="true" />
-            </label>
+          {listed.map((model) => (
+            <ModelRow key={model.id} id={model.id} label={model.label} blurb={model.blurb} gone={model.status === 'gone'} />
           ))}
         </div>
+        {extra.length > 0 && (
+          <>
+            <span className="overline">Also available</span>
+            <div className="card list" role="radiogroup" aria-label="More models">
+              {extra.map((model) => (
+                <ModelRow key={model.id} id={model.id} label={model.label} blurb={model.blurb} />
+              ))}
+            </div>
+          </>
+        )}
       </section>
 
       <section className="group">

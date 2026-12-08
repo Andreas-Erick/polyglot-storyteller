@@ -123,6 +123,8 @@ export interface Settings {
   model: string;
   interests: string[];
   onboarded: boolean;
+  /** Models each provider reported on the last "Refresh list", saved so the list survives a restart. */
+  remoteModels: { claude?: { id: string; label: string }[]; gemini?: { id: string; label: string }[] };
   /** Reader text size multiplier. */
   textScale: number;
 }

@@ -134,6 +134,19 @@ export function createAiCaller(apiKey: string, model: string, client: MessagesCl
   };
 }
 
+/** The models this key can use, newest first, as the API reports them now. */
+export async function listClaudeModels(apiKey: string, client: Pick<Anthropic, 'models'> = makeClient(apiKey)): Promise<{ id: string; label: string }[]> {
+  const found: { id: string; label: string }[] = [];
+  try {
+    for await (const model of client.models.list({ limit: 100 })) {
+      if (model.id.startsWith('claude-')) found.push({ id: model.id, label: model.display_name || model.id });
+    }
+  } catch (error) {
+    throw toStoryError(error);
+  }
+  return found;
+}
+
 /** Checks that the key works and can see the model. Costs nothing. */
 export async function verifyApiKey(apiKey: string, model: string): Promise<void> {
   try {

@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { createAiCaller, readReply, toStoryError, type MessagesClient, type RawReply } from '../src/lib/ai/client';
+import { createAiCaller, listClaudeModels, readReply, toStoryError, type MessagesClient, type RawReply } from '../src/lib/ai/client';
 
 const Schema = z.object({ word: z.string() });
 
@@ -99,5 +99,34 @@ describe('createAiCaller', () => {
     const { client, calls } = scriptedClient([status(401)], []);
     await expect(createAiCaller('key', 'model', client)(request)).rejects.toMatchObject({ kind: 'auth' });
     expect(calls).toEqual({ beta: 1, plain: 0 });
+  });
+});
+
+describe('listClaudeModels', () => {
+  /** The SDK's model list is an async iterable that pages by itself. */
+  const modelsClient = (items: { id: string; display_name: string }[] | Error) =>
+    ({
+      models: {
+        list: () =>
+          (async function* () {
+            if (items instanceof Error) throw items;
+            yield* items;
+          })(),
+      },
+    }) as never;
+
+  it('lists the models the key can use, with their display names', async () => {
+    const client = modelsClient([
+      { id: 'claude-opus-6', display_name: 'Claude Opus 6' },
+      { id: 'claude-opus-5-5', display_name: 'Claude Opus 5.5' },
+    ]);
+    await expect(listClaudeModels('k', client)).resolves.toEqual([
+      { id: 'claude-opus-6', label: 'Claude Opus 6' },
+      { id: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
+    ]);
+  });
+
+  it('reports a rejected key as a story error', async () => {
+    await expect(listClaudeModels('bad', modelsClient(status(401)))).rejects.toMatchObject({ kind: 'auth' });
   });
 });

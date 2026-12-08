@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { AuthorSchema, GlossCheckSchema, GlossSchema, ProofSchema } from '../src/lib/ai/schemas';
-import { createGeminiCaller, geminiSchema, readGeminiReply, verifyGeminiKey, type FetchLike, type GeminiReply } from '../src/lib/ai/gemini';
+import { createGeminiCaller, geminiSchema, listGeminiModels, readGeminiReply, verifyGeminiKey, type FetchLike, type GeminiReply } from '../src/lib/ai/gemini';
 
 const Schema = z.object({ word: z.string() });
 
@@ -152,5 +152,27 @@ describe('verifyGeminiKey', () => {
   it('explains a rejected key', async () => {
     const { fetch } = scriptedFetch(apiError(400, 'API key not valid.', 'API_KEY_INVALID'));
     await expect(verifyGeminiKey('bad', 'gemini-4-carbon', { fetch })).rejects.toMatchObject({ kind: 'auth', message: expect.stringMatching(/Gemini API key was rejected/) });
+  });
+});
+
+describe('listGeminiModels', () => {
+  const model = (name: string, methods = ['generateContent'], displayName = name) => ({ name: `models/${name}`, displayName, supportedGenerationMethods: methods });
+
+  it('lists the text models across pages, leaving out image, speech and embedding models', async () => {
+    const { fetch, requests } = scriptedFetch(
+      json(200, { models: [model('gemini-4-carbon', ['generateContent'], 'Gemini 4 Carbon'), model('gemini-embedding-2', ['embedContent'])], nextPageToken: 'p2' }),
+      json(200, { models: [model('gemini-4-neon'), model('gemini-3-pro-image'), model('gemini-3.6-flash-tts'), model('gemma-4-27b')] }),
+    );
+    await expect(listGeminiModels('k', { fetch })).resolves.toEqual([
+      { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon' },
+      { id: 'gemini-4-neon', label: 'gemini-4-neon' },
+    ]);
+    expect(requests[1].url).toContain('pageToken=p2');
+    expect(requests.every((r) => (r.init.headers as Record<string, string>)['x-goog-api-key'] === 'k')).toBe(true);
+  });
+
+  it('explains a rejected key', async () => {
+    const { fetch } = scriptedFetch(apiError(400, 'API key not valid.', 'API_KEY_INVALID'));
+    await expect(listGeminiModels('bad', { fetch })).rejects.toMatchObject({ kind: 'auth' });
   });
 });

@@ -1,7 +1,7 @@
 import type { LibraryStorage } from '../src/lib/library';
 import type { Settings, Shelf, Story } from '../src/lib/types';
 
-export const DEFAULTS: Settings = { apiKey: '', geminiKey: '', model: 'model-a', interests: [], onboarded: true, textScale: 1 };
+export const DEFAULTS: Settings = { apiKey: '', geminiKey: '', remoteModels: {}, model: 'model-a', interests: [], onboarded: true, textScale: 1 };
 
 /**
  * The in-memory storage adapter: the same interface as IndexedDB + localStorage, inspectable by the tests.

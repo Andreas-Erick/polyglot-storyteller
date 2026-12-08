@@ -41,6 +41,7 @@ const ICONS = {
   library: 'M4.5 4h3.5v16H4.5zM10 4h3.5v16H10zM15.6 5.4l3.2-.9 3.4 14.7-3.2.9z',
   play: 'M8 5.5v13l10.5-6.5z',
   dots: 'M5 12h.01M12 12h.01M19 12h.01',
+  refresh: 'M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5',
 } as const;
 
 export type IconName = keyof typeof ICONS;

@@ -121,7 +121,12 @@ languages.
 | Provider | Models |
 |---|---|
 | Claude | Opus 5.5, Fable 5.2, Sonnet 5.5, Haiku 5.5 |
-| Gemini | 4 Carbon, 4 Hydrogen, 3.8 Flash, 3.5 Flash-Lite |
+| Gemini | 4 Carbon, 4 Neon, 4 Hydrogen, 3.8 Flash, 3.5 Flash-Lite |
+
+Providers add and retire models. **Refresh list** in Settings asks
+the provider which models your key can use now: new ones appear under
+"Also available" (the app shows no cost for them, as it does not know
+their price), and retired ones are marked and can no longer be picked.
 
 Claude requests opt in to the API's server-side refusal fallback: if
 the chosen model declines for policy reasons, the API retries on that

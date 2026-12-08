@@ -67,7 +67,7 @@ export function CheckReport({ story, shelf }: { story: Story; shelf: Shelf }) {
       </p>
       <p className="muted">
         Written with {modelInfo(story.model).label}. {story.usage.input.toLocaleString()} tokens in,{' '}
-        {story.usage.output.toLocaleString()} out, roughly ${cost.toFixed(2)} at list prices.
+        {story.usage.output.toLocaleString()} out, {cost === null ? 'price unknown to the app.' : `roughly $${cost.toFixed(2)} at list prices.`}
       </p>
     </details>
   );

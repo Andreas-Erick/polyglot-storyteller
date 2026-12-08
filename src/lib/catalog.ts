@@ -228,6 +228,7 @@ export const MODELS: ModelInfo[] = [
   { id: 'claude-sonnet-5-5', provider: 'claude', label: 'Claude Sonnet 5.5', blurb: 'Faster and about half the price. Fine for widely spoken languages.', inputPrice: 2, outputPrice: 10 },
   { id: 'claude-haiku-5-5', provider: 'claude', label: 'Claude Haiku 5.5', blurb: 'Cheapest. More mistakes are likely, especially in smaller languages.', inputPrice: 0.1, outputPrice: 0.5 },
   { id: 'gemini-4-carbon', provider: 'gemini', label: 'Gemini 4 Carbon', blurb: "Recommended. Google's strongest reasoning model.", inputPrice: 4, outputPrice: 20 },
+  { id: 'gemini-4-neon', provider: 'gemini', label: 'Gemini 4 Neon', blurb: 'Between Carbon and Hydrogen in price, with the deepest thinking setting.', inputPrice: 3, outputPrice: 15 },
   { id: 'gemini-4-hydrogen', provider: 'gemini', label: 'Gemini 4 Hydrogen', blurb: 'Newest everyday model, at well under half the price.', inputPrice: 1.5, outputPrice: 7.5 },
   { id: 'gemini-3.8-flash', provider: 'gemini', label: 'Gemini 3.8 Flash', blurb: 'Fast and inexpensive. Fine for widely spoken languages.', inputPrice: 1.5, outputPrice: 7.5 },
   { id: 'gemini-3.5-flash-lite', provider: 'gemini', label: 'Gemini 3.5 Flash-Lite', blurb: 'Cheapest. More mistakes are likely, especially in smaller languages.', inputPrice: 0.3, outputPrice: 2.5 },
@@ -235,8 +236,34 @@ export const MODELS: ModelInfo[] = [
 
 export const DEFAULT_MODEL = 'claude-opus-5-5';
 
-export function modelInfo(id: string): ModelInfo {
-  return MODELS.find((m) => m.id === id) ?? MODELS[0];
+/** A model the provider reports that the app has no details for (see Settings, "Refresh list"). */
+export interface RemoteModel {
+  id: string;
+  label: string;
+}
+
+/** The catalogue entry for a model, or what can be said about one the app does not know (no price). */
+export function modelInfo(id: string): ModelInfo | (Omit<ModelInfo, 'inputPrice' | 'outputPrice'> & { inputPrice?: undefined; outputPrice?: undefined }) {
+  return MODELS.find((m) => m.id === id) ?? { id, provider: providerOf(id), label: id, blurb: '' };
+}
+
+export type ModelChoice = (ModelInfo | (RemoteModel & { provider: Provider; blurb: string })) & {
+  /** listed: offered as far as the app knows; new: reported by the provider, not in the catalogue; gone: no longer reported. */
+  status: 'listed' | 'new' | 'gone';
+};
+
+/**
+ * The models to offer for a provider: the catalogue's, in its order, then any the provider reported that the
+ * catalogue does not know. Without a fetched list (`remote` undefined) the catalogue is taken as it is.
+ */
+export function modelChoices(provider: Provider, remote?: RemoteModel[]): ModelChoice[] {
+  const known = MODELS.filter((m) => m.provider === provider);
+  if (!remote) return known.map((m) => ({ ...m, status: 'listed' }));
+  const reported = new Set(remote.map((r) => r.id));
+  const extra = remote
+    .filter((r) => !known.some((m) => m.id === r.id))
+    .map((r) => ({ ...r, provider, blurb: 'Reported by the provider. The app does not know its price.', status: 'new' as const }));
+  return [...known.map((m) => ({ ...m, status: reported.has(m.id) ? ('listed' as const) : ('gone' as const) })), ...extra];
 }
 
 /** Which provider runs a model. Unknown ids count as Claude, the original provider. */
@@ -257,7 +284,9 @@ export function activeKey(settings: Pick<Settings, 'apiKey' | 'geminiKey' | 'mod
   return keyOf(settings, providerOf(settings.model));
 }
 
-export function estimateCost(model: string, usage: { input: number; output: number }): number {
-  const m = modelInfo(model);
+/** Rough cost in US dollars, or null for a model whose price the app does not know. */
+export function estimateCost(model: string, usage: { input: number; output: number }): number | null {
+  const m = MODELS.find((x) => x.id === model);
+  if (!m) return null;
   return (usage.input * m.inputPrice + usage.output * m.outputPrice) / 1_000_000;
 }
