@@ -120,14 +120,22 @@ export function Reader({ storyId }: { storyId: string }) {
     const place = () => {
       const { page, card, anchor } = find();
       if (!page || !card || !anchor) return;
-      setCardStyle(
-        placeCard({
-          anchor: anchor.getBoundingClientRect(),
-          page: page.getBoundingClientRect(),
-          card: { width: card.offsetWidth, height: card.offsetHeight },
-          barBottom: document.querySelector('.reader-bar')?.getBoundingClientRect().bottom ?? 0,
-        }),
-      );
+      const word = anchor.getBoundingClientRect();
+      const pageBox = page.getBoundingClientRect();
+      const at = placeCard({
+        anchor: word,
+        page: pageBox,
+        card: { width: card.offsetWidth, height: card.offsetHeight },
+        barBottom: document.querySelector('.reader-bar')?.getBoundingClientRect().bottom ?? 0,
+      });
+      // The card grows out of the word: from its centre, rising when above it and dropping when below.
+      const below = at.top > word.top - pageBox.top;
+      const originX = word.left + word.width / 2 - pageBox.left - at.left;
+      setCardStyle({
+        ...at,
+        transformOrigin: `${Math.round(originX)}px ${below ? 'top' : 'bottom'}`,
+        '--pop-y': below ? '-6px' : '6px',
+      } as CSSProperties);
     };
     place();
     // A tall card that opens below the word may run off the screen.
@@ -265,6 +273,8 @@ export function Reader({ storyId }: { storyId: string }) {
 
         {selection && (
           <GlossCard
+            // A new word or a switch to the details opens a new card from its word, instead of moving the old one.
+            key={`${selection.s}:${selection.t}:${selection.mode}`}
             story={story}
             shelf={shelf}
             selection={selection}

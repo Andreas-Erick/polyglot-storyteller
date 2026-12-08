@@ -64,6 +64,9 @@
   --pad: 1.25rem;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
+  /* Panels settle without overshoot; exits are quicker than entrances and accelerate away. */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
 
   /* Capacitor sets --safe-area-inset-* on Android; browsers use env(). */
   --safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
@@ -79,6 +82,8 @@
 }
 
 html {
+  /* Locking the page for a sheet hides the scrollbar; the reserved gutter keeps the page from shifting sideways. */
+  scrollbar-gutter: stable;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
@@ -308,29 +313,57 @@ a {
   color: var(--slab-ink);
 }
 
-.btn.primary:hover:not(:disabled),
-.btn.slab:hover:not(:disabled) {
-  opacity: 0.86;
-}
-
 .btn.primary .icon:last-child,
 .btn.slab .icon:last-child {
   transition: transform 200ms var(--ease);
 }
 
-.btn.primary:hover .icon:last-child,
-.btn.slab:hover .icon:last-child {
-  transform: translateX(3px);
+/* Hovers only where something can hover: on a touch screen they would stick after a tap. */
+@media (hover: hover) {
+  .btn.primary:hover:not(:disabled),
+  .btn.slab:hover:not(:disabled) {
+    opacity: 0.86;
+  }
+
+  .btn.primary:hover .icon:last-child,
+  .btn.slab:hover .icon:last-child {
+    transform: translateX(3px);
+  }
+
+  .btn.ghost:hover:not(:disabled) {
+    background: var(--sunk);
+    color: var(--ink);
+  }
+
+  .icon-btn:hover {
+    background: rgb(128 128 128 / 0.18);
+  }
+
+  .tag:hover {
+    border-color: var(--ink-soft);
+  }
+
+  .level-tile:hover {
+    border-color: var(--line);
+  }
+
+  .list-row.radio:hover .radio-dot {
+    border-color: var(--ink-soft);
+  }
+
+  .disclosure summary:hover strong {
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+  }
+
+  .text-size button:hover:not(:disabled) {
+    background: rgb(255 255 255 / 0.12);
+  }
 }
 
 .btn.ghost {
   background: transparent;
   color: var(--ink-soft);
-}
-
-.btn.ghost:hover:not(:disabled) {
-  background: var(--sunk);
-  color: var(--ink);
 }
 
 .btn.wide {
@@ -412,10 +445,6 @@ a {
   transition:
     background-color 140ms,
     transform 140ms var(--ease);
-}
-
-.icon-btn:hover {
-  background: rgb(128 128 128 / 0.18);
 }
 
 .icon-btn:active {
@@ -575,10 +604,6 @@ textarea::placeholder {
     transform 160ms var(--bounce);
 }
 
-.tag:hover {
-  border-color: var(--ink-soft);
-}
-
 .tag:active {
   transform: scale(0.94);
 }
@@ -676,10 +701,6 @@ textarea::placeholder {
 
 .level-tile:active {
   transform: scale(0.97);
-}
-
-.level-tile:hover {
-  border-color: var(--line);
 }
 
 .level-tile.on {
@@ -934,6 +955,7 @@ textarea::placeholder {
 }
 
 .fan {
+  container-type: inline-size;
   position: absolute;
   left: 50%;
   bottom: 0;
@@ -1099,11 +1121,36 @@ textarea::placeholder {
   background: var(--lilac);
   color: var(--ink);
   box-shadow: var(--shadow-lg);
-  animation: sheet-up 340ms var(--ease);
+  animation: sheet-up 280ms var(--ease-out);
 }
 
 @keyframes sheet-up {
   from {
+    transform: translateY(100%);
+  }
+}
+
+/* Closing: faster than opening, and the page underneath takes taps straight away. */
+.sheet-layer.closing {
+  pointer-events: none;
+}
+
+.sheet-layer.closing .sheet-backdrop {
+  animation: fade-out 180ms var(--ease-in) forwards;
+}
+
+.sheet-layer.closing .sheet-panel {
+  animation: sheet-down 180ms var(--ease-in) forwards;
+}
+
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes sheet-down {
+  to {
     transform: translateY(100%);
   }
 }
@@ -1117,7 +1164,11 @@ textarea::placeholder {
   .sheet-panel {
     border-radius: var(--r-chapter);
     max-height: calc(100dvh - 4rem);
-    animation: pop-in 280ms var(--bounce);
+    animation: pop-in 240ms var(--ease-out);
+  }
+
+  .sheet-layer.closing .sheet-panel {
+    animation: pop-out 140ms var(--ease-in) forwards;
   }
 
   .sheet-grip {
@@ -1129,6 +1180,13 @@ textarea::placeholder {
   from {
     opacity: 0;
     transform: translateY(20px) scale(0.97);
+  }
+}
+
+@keyframes pop-out {
+  to {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
   }
 }
 
@@ -1442,7 +1500,7 @@ textarea::placeholder {
   padding: clamp(1.5rem, 5vw, 2.5rem);
   border-radius: var(--r-chapter);
   background: var(--lilac);
-  animation: rise-in 420ms var(--ease);
+  animation: rise-in 300ms var(--ease);
 }
 
 .ob-step h1 {
@@ -1538,15 +1596,6 @@ textarea::placeholder {
   gap: 0.9rem;
   padding: 0.9rem 0.25rem;
   cursor: pointer;
-}
-
-.list-row.radio:hover .radio-dot {
-  border-color: var(--ink-soft);
-}
-
-.disclosure summary:hover strong {
-  text-decoration: underline;
-  text-underline-offset: 0.18em;
 }
 
 .list-row + .list-row {
@@ -1693,10 +1742,6 @@ textarea::placeholder {
   transition:
     background-color 140ms,
     transform 140ms var(--ease);
-}
-
-.text-size button:hover:not(:disabled) {
-  background: rgb(255 255 255 / 0.12);
 }
 
 .text-size button:active:not(:disabled) {
@@ -1851,10 +1896,11 @@ textarea::placeholder {
   animation: pop 160ms var(--bounce);
 }
 
+/* The card grows out of its word: Reader sets the origin and which way it rises (--pop-y). */
 @keyframes pop {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.94);
+    transform: translateY(var(--pop-y, 6px)) scale(0.94);
   }
 }
 
@@ -2111,6 +2157,31 @@ textarea::placeholder {
   color: var(--ink);
 }
 
+/* Disclosures open and close smoothly where the browser can animate to the content's height. */
+@supports selector(::details-content) {
+  .disclosure,
+  .report {
+    interpolate-size: allow-keywords;
+  }
+
+  .disclosure::details-content,
+  .report::details-content {
+    block-size: 0;
+    overflow: clip;
+    opacity: 0;
+    transition:
+      block-size 240ms var(--ease-out),
+      opacity 160ms ease,
+      content-visibility 240ms allow-discrete;
+  }
+
+  .disclosure[open]::details-content,
+  .report[open]::details-content {
+    block-size: auto;
+    opacity: 1;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -2147,6 +2218,14 @@ body::before {
 
 .p-home.has-continue {
   padding-bottom: 100px;
+}
+
+/* A transform on the screen would make it the containing block of the fixed "continue" bar, so the bar would
+   ride along with the page during the entrance and then jump to the bottom of the screen. Fade only. */
+@media (max-width: 759px) {
+  .p-home.has-continue {
+    animation-name: fade;
+  }
 }
 
 /* ----------------------------- header ----------------------------- */

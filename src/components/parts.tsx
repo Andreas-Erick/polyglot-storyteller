@@ -120,6 +120,9 @@ export function Cover({
 
 /* -------------------------------- sheet ------------------------------- */
 
+/** How long a closing sheet animates out; matches .sheet-layer.closing in styles.css. */
+const SHEET_EXIT_MS = 180;
+
 const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
 /** A panel that slides up from the bottom on a phone and opens as a dialog on a wide screen. */
@@ -127,14 +130,27 @@ export function Sheet(props: { title: string; onClose: () => void; children: Rea
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(props.onClose);
   closeRef.current = props.onClose;
-  const close = () => closeRef.current();
+  const [closing, setClosing] = useState(false);
+  const exit = useRef<{ timer?: number; leaveStack?: () => void }>({});
+  // Slide out, then tell the owner. The timer (not animationend) ends it, so it also closes with reduced motion.
+  const close = () => {
+    if (exit.current.timer !== undefined) return;
+    exit.current.leaveStack?.();
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      closeRef.current();
+      return;
+    }
+    setClosing(true);
+    exit.current.timer = window.setTimeout(() => closeRef.current(), SHEET_EXIT_MS);
+  };
 
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const panel = panelRef.current;
     panel?.focus({ preventScroll: true });
 
-    const closeOverlay = openOverlay(() => closeRef.current());
+    const closeOverlay = openOverlay(close);
+    exit.current.leaveStack = closeOverlay;
 
     // Keep Tab inside the sheet while it is open. (Escape and Back go through the overlay stack.)
     const onKey = (e: KeyboardEvent) => {
@@ -155,6 +171,7 @@ export function Sheet(props: { title: string; onClose: () => void; children: Rea
     document.body.classList.add('locked');
     return () => {
       closeOverlay();
+      window.clearTimeout(exit.current.timer);
       document.removeEventListener('keydown', onKey);
       document.body.classList.remove('locked');
       if (opener?.isConnected) opener.focus({ preventScroll: true });
@@ -162,7 +179,7 @@ export function Sheet(props: { title: string; onClose: () => void; children: Rea
   }, []);
 
   return (
-    <div className="sheet-layer">
+    <div className={`sheet-layer${closing ? ' closing' : ''}`}>
       <div className="sheet-backdrop" onClick={close} />
       <div ref={panelRef} className="sheet-panel" role="dialog" aria-modal="true" aria-label={props.title} tabIndex={-1}>
         <div className="sheet-grip" aria-hidden="true" />

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect } from 'react';
 import { AppShell } from './components/AppShell';
 import { useStore } from './lib/store';
 import { useRoute } from './router';
@@ -18,7 +18,8 @@ export function App() {
     void init();
   }, [init]);
 
-  useEffect(() => {
+  // Before paint, so the new screen never shows for a frame at the old screen's scroll position.
+  useLayoutEffect(() => {
     window.scrollTo(0, 0);
   }, [route.name, 'id' in route ? route.id : '']);
 
