@@ -77,6 +77,9 @@ export const LENGTH_INFO: Record<StoryLength, LengthInfo> = {
   very_long: { length: 'very_long', label: 'Very long', hint: 'about 1,000 words', minWords: 850, maxWords: 1200 },
 };
 
+/** How many questions a story gets: enough to cover it, few enough to stay a quick check. */
+export const QUIZ_SIZE: Record<StoryLength, number> = { short: 3, normal: 4, long: 5, very_long: 6 };
+
 export interface PresetTopic {
   id: string;
   label: string;

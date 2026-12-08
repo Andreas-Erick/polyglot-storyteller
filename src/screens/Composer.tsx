@@ -84,7 +84,7 @@ export function Composer({ shelf, onDone }: { shelf: Shelf; onDone: () => void }
         {source === 'interest' &&
           (interests.length === 0 ? (
             <div className="soft-box">
-              You haven't picked any interests yet. <a href={href({ name: 'settings' })}>Add some in Settings.</a>
+              You haven't picked any interests yet. <a href={href({ name: 'settings' })} onClick={onDone}>Add some in Settings.</a>
             </div>
           ) : (
             <div className="tags" role="radiogroup" aria-label="Interest">

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { coverPrompt } from '../src/lib/ai/prompts';
 import { coverEmblem } from '../src/lib/catalog';
 import { closeTopOverlay, openOverlay } from '../src/lib/overlays';
-import { beingMade, isUnread, nextToRead, overallProgress, shelfSummary, stageText } from '../src/lib/status';
+import { beingMade, isUnread, nextToRead, readingOf, overallProgress, shelfSummary, stageText } from '../src/lib/status';
 import type { Story } from '../src/lib/types';
 import { placeCard } from '../src/screens/reader/placeCard';
 
@@ -82,10 +82,12 @@ describe('story status', () => {
       b: story({ id: 'b', createdAt: 2 }),
       c: story({ id: 'c', createdAt: 3, status: 'writing' }),
       d: story({ id: 'd', createdAt: 4, shelfId: 'other' }),
+      e: story({ id: 'e', createdAt: 0, readAt: 1, completedAt: 2 }),
     };
     const summary = shelfSummary(stories, 'a');
-    expect(summary.stories.map((s) => s.id)).toEqual(['c', 'b', 'a']);
-    expect(summary).toMatchObject({ unread: 1, read: 1 });
+    expect(summary.stories.map((s) => s.id)).toEqual(['c', 'b', 'a', 'e']);
+    expect(summary).toMatchObject({ unread: 1, read: 1, completed: 1 });
+    expect(['b', 'a', 'e'].map((id) => readingOf(stories[id as 'a']))).toEqual(['new', 'read', 'completed']);
     expect(nextToRead(stories)?.id).toBe('d');
     expect(beingMade(stories).map((s) => s.id)).toEqual(['c']);
     expect(isUnread(stories.a)).toBe(false);

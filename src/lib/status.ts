@@ -1,4 +1,4 @@
-import type { Story, StoryStatus } from './types';
+import type { Reading, Story, StoryStatus } from './types';
 
 /**
  * What a story's status means to the reader: whether it is still being made, whether it is waiting to be
@@ -12,6 +12,19 @@ export const isInProgress = (story: Story): boolean => IN_PROGRESS.has(story.sta
 
 /** Finished and not opened to the end yet. */
 export const isUnread = (story: Story): boolean => story.status === 'ready' && !story.readAt;
+
+/** Where the reader stands with a story: new, read, or completed. */
+export function readingOf(story: Story): Reading {
+  if (story.completedAt) return 'completed';
+  return story.readAt ? 'read' : 'new';
+}
+
+/** How each reading state is named and explained to the reader. */
+export const READING_INFO: Record<Reading, { label: string; blurb: string }> = {
+  new: { label: 'New', blurb: 'Not read to the end yet' },
+  read: { label: 'Read', blurb: 'Read it once or a few times, with more to get from it' },
+  completed: { label: 'Completed', blurb: 'Got everything out of it' },
+};
 
 const STAGE_TEXT: Record<StoryStatus, string> = {
   queued: 'Waiting to start',
@@ -68,7 +81,9 @@ const oldestFirst = (a: Story, b: Story) => a.createdAt - b.createdAt;
 export interface ShelfSummary {
   stories: Story[];
   unread: number;
+  /** Read, but not completed. */
   read: number;
+  completed: number;
 }
 
 export function shelfSummary(stories: StoryMap, shelfId: string): ShelfSummary {
@@ -76,7 +91,13 @@ export function shelfSummary(stories: StoryMap, shelfId: string): ShelfSummary {
     .filter((s) => s.shelfId === shelfId)
     .sort(oldestFirst)
     .reverse();
-  return { stories: list, unread: list.filter(isUnread).length, read: list.filter((s) => s.readAt).length };
+  const ready = list.filter((s) => s.status === 'ready');
+  return {
+    stories: list,
+    unread: list.filter(isUnread).length,
+    read: ready.filter((s) => readingOf(s) === 'read').length,
+    completed: ready.filter((s) => readingOf(s) === 'completed').length,
+  };
 }
 
 /** The newest story waiting to be read, on any shelf. */

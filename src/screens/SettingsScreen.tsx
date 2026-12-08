@@ -159,6 +159,8 @@ function CopyDiagnostics() {
       const text = logText({ app: 'Polyglot Storyteller', version: __APP_VERSION__, userAgent: navigator.userAgent, copiedAt: new Date().toISOString() });
       await navigator.clipboard.writeText(text);
       setState('copied');
+      // Back to the usual label, so a second copy later still gets a confirmation.
+      window.setTimeout(() => setState('idle'), 2500);
     } catch {
       setState('failed');
     }

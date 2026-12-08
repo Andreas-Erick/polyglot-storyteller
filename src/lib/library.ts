@@ -3,7 +3,7 @@ import { asStoryError, type AiCaller, type StoryError } from './ai/caller';
 import { keyOf, PROVIDERS, providerOf, starterTopics, topicLabel, type Provider } from './catalog';
 import { clearLog, log, serializeError, type LogFields } from './log';
 import { IN_PROGRESS, otherStoriesOnShelf } from './status';
-import type { CoverImage, Level, Settings, Shelf, Story, StoryLength, TopicSpec } from './types';
+import type { CoverImage, Level, Reading, Settings, Shelf, Story, StoryLength, TopicSpec } from './types';
 
 /**
  * The library: shelves, stories and settings, and the queue that makes stories.
@@ -92,7 +92,12 @@ export interface LibraryState {
   requestStory: (shelfId: string, options: { level: Level; length: StoryLength; topic: TopicSpec }) => string | null;
   resumeStory: (storyId: string) => void;
   deleteStory: (storyId: string) => void;
+  /** Marks a finished story read, unless it already is. Called when the reader reaches the end. */
   markRead: (storyId: string) => void;
+  /** Sets where the reader stands with a finished story, as they chose it. */
+  setReading: (storyId: string, reading: Reading) => void;
+  /** Writes comprehension questions for a finished story with the selected model, replacing any it had. */
+  makeQuiz: (storyId: string) => void;
   /** Draws pictures for finished stories that have none (or whose picture failed), one at a time. */
   drawMissingCovers: () => void;
   loadCover: (storyId: string) => Promise<CoverImage | undefined>;
@@ -130,6 +135,8 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
   const coverQueue: string[] = [];
   const coverControllers = new Map<string, AbortController>();
   let drawing = false;
+  // Questions being written, by story.
+  const quizControllers = new Map<string, AbortController>();
 
   return create<LibraryState>((set, get) => {
     /** Runs a storage write without waiting for it. A write that fails is logged: the change then lives in memory only. */
@@ -201,6 +208,7 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
     const forgetStory = (storyId: string) => {
       controllers.get(storyId)?.abort();
       coverControllers.get(storyId)?.abort();
+      quizControllers.get(storyId)?.abort();
       const index = queue.indexOf(storyId);
       if (index >= 0) queue.splice(index, 1);
       const coverIndex = coverQueue.indexOf(storyId);
@@ -321,7 +329,7 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
           set({ settings: message.settings });
           break;
         case 'erased':
-          for (const controller of [...controllers.values(), ...coverControllers.values()]) controller.abort();
+          for (const controller of [...controllers.values(), ...coverControllers.values(), ...quizControllers.values()]) controller.abort();
           queue.length = 0;
           coverQueue.length = 0;
           set({ shelves: [], stories: {}, settings: storage.loadSettings() });
@@ -356,6 +364,12 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
           if (story.cover?.state === 'drawing' && !elsewhere.has(story.id)) {
             // The app was closed while its picture was being drawn; Settings offers to draw it again.
             story = { ...story, cover: undefined };
+            persist('saveStory', story.id, storage.saveStory(story));
+          }
+          if (story.quiz?.state === 'making' && !elsewhere.has(story.id)) {
+            // The app was closed while questions were being written; the reader can ask again.
+            const { questions } = story.quiz;
+            story = { ...story, quiz: questions.length > 0 ? { state: 'ready', questions } : undefined };
             persist('saveStory', story.id, storage.saveStory(story));
           }
           stories[story.id] = story;
@@ -442,6 +456,57 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
         putStory({ ...story, readAt: Date.now() });
       },
 
+      setReading: (storyId, reading) => {
+        const story = get().stories[storyId];
+        if (!story || story.status !== 'ready') return;
+        const now = Date.now();
+        // Completed implies read. Stepping back forgets the later mark but keeps when it was first read.
+        const readAt = reading === 'new' ? undefined : (story.readAt ?? now);
+        const completedAt = reading === 'completed' ? (story.completedAt ?? now) : undefined;
+        if (readAt === story.readAt && completedAt === story.completedAt) return;
+        putStory({ ...story, readAt, completedAt });
+      },
+
+      makeQuiz: (storyId) => {
+        const { settings, stories, shelves } = get();
+        const story = stories[storyId];
+        const shelf = shelves.find((s) => s.id === story?.shelfId);
+        if (!story || !shelf || story.status !== 'ready' || quizControllers.has(storyId)) return;
+        const provider = providerOf(settings.model);
+        const apiKey = keyOf(settings, provider);
+        // Questions it already had stay until new ones arrive, and stay if writing new ones fails.
+        const previous = story.quiz?.questions ?? [];
+        const finish = (quiz: Story['quiz'], usage?: Story['usage']) => {
+          const latest = get().stories[storyId];
+          if (!latest) return;
+          const total = usage ? { input: latest.usage.input + usage.input, output: latest.usage.output + usage.output } : latest.usage;
+          putStory({ ...latest, quiz, usage: total });
+        };
+        if (!apiKey) {
+          finish({ state: 'failed', questions: previous, error: `Add your ${PROVIDERS[provider].name} API key in Settings, then try again.` });
+          return;
+        }
+        const controller = new AbortController();
+        quizControllers.set(storyId, controller);
+        putStory({ ...story, quiz: { state: 'making', questions: previous } });
+        void sync
+          .making(storyId, async () => {
+            const { writeQuiz } = await import('./ai/quiz');
+            const ai = await connect(provider, apiKey, settings.model);
+            return writeQuiz(story, shelf, ai, controller.signal);
+          })
+          .then(({ questions, usage }) => {
+            if (!controller.signal.aborted) finish({ state: 'ready', questions }, usage);
+          })
+          .catch((error: unknown) => {
+            const failure = asStoryError(error);
+            if (failure.kind === 'aborted' || controller.signal.aborted) return;
+            logFailure('quiz.failed', failure, { storyId, model: settings.model });
+            finish({ state: 'failed', questions: previous, error: failure.message });
+          })
+          .finally(() => quizControllers.delete(storyId));
+      },
+
       drawMissingCovers: () => {
         if (!picturesOn()) return;
         for (const story of storiesWithoutCover(get().stories)) requestCover(story.id);
@@ -450,7 +515,7 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
       loadCover: (storyId) => storage.loadCover(storyId),
 
       eraseEverything: async () => {
-        for (const controller of [...controllers.values(), ...coverControllers.values()]) controller.abort();
+        for (const controller of [...controllers.values(), ...coverControllers.values(), ...quizControllers.values()]) controller.abort();
         queue.length = 0;
         coverQueue.length = 0;
         // Empty the library in memory first: a reply still in flight then finds no story to save,

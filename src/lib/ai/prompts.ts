@@ -1,4 +1,4 @@
-import { LEVEL_INFO, LENGTH_INFO, presetTopic } from '../catalog';
+import { LEVEL_INFO, LENGTH_INFO, presetTopic, QUIZ_SIZE } from '../catalog';
 import { lang, promptName } from '../languages';
 import type { Level, Sentence, Shelf, Story, StoryLength, Token, TopicSpec } from '../types';
 
@@ -400,4 +400,53 @@ export function coverPrompt(
   ]
     .filter((line) => line !== null)
     .join('\n');
+}
+
+/* ------------------------------------------------------------------ */
+/* Comprehension questions (made on request, after the story)          */
+/* ------------------------------------------------------------------ */
+
+const QUIZ_SYSTEM = `You write comprehension questions for a graded reading app. A language learner has just read a short story in the language they are studying. They will answer your questions on their own, in their head or in writing, and then compare with your answers. Nothing is graded automatically, so your answers are what they measure themselves against.
+
+<what_the_questions_are_for>
+The questions show the reader whether they really understood the story, and give them a little more practice in the language. Good questions:
+- can each be answered from the story alone, with one clear right answer that the text states or makes plain;
+- together cover the whole story, beginning to end, not one paragraph;
+- move from what happened (who, where, what) to why it happened or how a character felt, when the story supports that;
+- check meaning, not memory of trivia: never ask about an exact number, colour or name unless it matters to the plot;
+- never give away the answer to another question.
+</what_the_questions_are_for>
+
+<language>
+- Write each question and answer in the story language, at the reader's level. Reuse the story's own words and constructions wherever you can, so the reader can answer with words they just read.
+- Every sentence you write must be correct, natural language, as an educated native speaker would write it. When unsure of a form, use a simpler construction you are certain of.
+- Answers are short: a phrase or one simple sentence, the way a person would naturally answer aloud.
+- Each translation renders the question or answer faithfully and naturally in the reader's language.
+- Ask in the order the events happen in the story.
+</language>
+
+<output>
+questions: the number of questions the brief asks for. For each: question, question_translation, answer, answer_translation.
+</output>`;
+
+export function quizPrompt(
+  story: Pick<Story, 'level' | 'length' | 'sentences'>,
+  shelf: Pick<Shelf, 'targetLang' | 'nativeLang'>,
+): Prompt {
+  const [title, ...body] = story.sentences;
+  const user = [
+    '<brief>',
+    languageBlock(shelf.targetLang, shelf.nativeLang),
+    `<level>${LEVEL_INFO[story.level].brief}</level>`,
+    `<number_of_questions>${QUIZ_SIZE[story.length]}</number_of_questions>`,
+    '</brief>',
+    '',
+    `<title>${esc(title?.text ?? '')}</title>`,
+    '<story>',
+    esc(plainStory(body)),
+    '</story>',
+    '',
+    'Write the questions.',
+  ].join('\n');
+  return { system: QUIZ_SYSTEM, user };
 }

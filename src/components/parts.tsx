@@ -4,8 +4,8 @@ import { LANGUAGES, lang } from '../lib/languages';
 import { openOverlay } from '../lib/overlays';
 import { useStore } from '../lib/store';
 import { useCoverPicture } from './coverPicture';
-import { isInProgress, isUnread, overallProgress, stageShort, stageText } from '../lib/status';
-import { LEVELS, type Level, type Story } from '../lib/types';
+import { isInProgress, isUnread, overallProgress, READING_INFO, readingOf, stageShort, stageText } from '../lib/status';
+import { LEVELS, type Level, type Reading, type Story } from '../lib/types';
 
 /* ------------------------------- basics ------------------------------- */
 
@@ -44,6 +44,14 @@ const ICONS = {
   play: 'M8 5.5v13l10.5-6.5z',
   dots: 'M5 12h.01M12 12h.01M19 12h.01',
   refresh: 'M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5',
+  // An open book, for a story that has been read.
+  read: 'M2 5.5c3-1.5 6.5-1.5 10 1v13c-3.5-2.5-7-2.5-10-1zM22 5.5c-3-1.5-6.5-1.5-10 1v13c3.5-2.5 7-2.5 10-1z',
+  // A ring, for a story not read yet; with a tick inside, for a completed one.
+  ring: 'M12 21a9 9 0 100-18 9 9 0 000 18z',
+  done: 'M12 21a9 9 0 100-18 9 9 0 000 18zM8 12.3l2.8 2.8L16.2 9.6',
+  // A speech bubble with a question mark, for the questions about a story.
+  quiz: 'M21 12a8 8 0 01-11.6 7.1L4 20.5l1.4-4.9A8 8 0 1121 12zM9.6 9.6a2.5 2.5 0 014.8.9c0 1.6-2.4 2-2.4 3.4M12 16.6h.01',
+  eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 15a3 3 0 100-6 3 3 0 000 6z',
 } as const;
 
 export type IconName = keyof typeof ICONS;
@@ -67,8 +75,12 @@ export function Icon({ name, size = 20, filled = false }: { name: IconName; size
   );
 }
 
-export function Screen(props: { children: ReactNode; className?: string }) {
-  return <div className={`screen ${props.className ?? ''}`}>{props.children}</div>;
+export function Screen(props: { children: ReactNode; className?: string; style?: CSSProperties }) {
+  return (
+    <div className={`screen ${props.className ?? ''}`} style={props.style}>
+      {props.children}
+    </div>
+  );
 }
 
 /** A stable pseudo-random number from a string, so every book keeps its look. */
@@ -121,6 +133,11 @@ export function Cover({
       )}
       <span className="cover-level">{story.level}</span>
       {isUnread(story) && <span className="cover-ribbon" />}
+      {story.status === 'ready' && story.completedAt && (
+        <span className="cover-done">
+          <Icon name="check" size={size === 'sm' ? 11 : 14} />
+        </span>
+      )}
       {emblem && <span className="cover-emblem">{emblem}</span>}
       {size !== 'sm' && (
         <span className="cover-title" lang={story.title ? code : 'en'}>
@@ -133,6 +150,50 @@ export function Cover({
   );
 }
 
+/* ------------------------------- reading ------------------------------ */
+
+export const READING_ICON: Record<Reading, IconName> = { new: 'ring', read: 'read', completed: 'done' };
+
+/**
+ * Where the reader stands with a finished story, as large choices: read (there is more to get from it) or
+ * completed (nothing left to get). The shelf also offers new, to undo a read by mistake.
+ */
+export function ReadingPicker(props: { story: Story; choices: Reading[]; onPick?: (reading: Reading) => void }) {
+  const setReading = useStore((s) => s.setReading);
+  const current = readingOf(props.story);
+  // Only a choice the reader just made pops; the one already chosen appears still.
+  const [picked, setPicked] = useState<Reading | null>(null);
+  return (
+    <div className={`reading-picker n${props.choices.length}`} role="radiogroup" aria-label="Where you are with this story">
+      {props.choices.map((reading) => {
+        const on = current === reading;
+        return (
+          <button
+            key={reading}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            className={`reading-opt ${reading}${on ? ' on' : ''}${on && picked === reading ? ' popped' : ''}`}
+            onClick={() => {
+              setPicked(reading);
+              setReading(props.story.id, reading);
+              props.onPick?.(reading);
+            }}
+          >
+            <span className="reading-icon">
+              <Icon name={READING_ICON[reading]} size={22} />
+            </span>
+            <span className="reading-text">
+              <strong>{READING_INFO[reading].label}</strong>
+              <span>{READING_INFO[reading].blurb}</span>
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 /* -------------------------------- sheet ------------------------------- */
 
 /** How long a closing sheet animates out; matches .sheet-layer.closing in styles.css. */
@@ -141,10 +202,20 @@ const SHEET_EXIT_MS = 180;
 const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
 /** A panel that slides up from the bottom on a phone and opens as a dialog on a wide screen. */
-export function Sheet(props: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
+export function Sheet(props: {
+  title: string;
+  onClose: () => void;
+  /** A function receives the sheet's own close, so a choice inside it can close it with the slide-out. */
+  children: ReactNode | ((close: () => void) => ReactNode);
+  footer?: ReactNode;
+  /** Where focus goes on close when the button that opened the sheet is gone. */
+  fallbackFocus?: () => HTMLElement | null | undefined;
+}) {
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(props.onClose);
   closeRef.current = props.onClose;
+  const fallbackRef = useRef(props.fallbackFocus);
+  fallbackRef.current = props.fallbackFocus;
   const [closing, setClosing] = useState(false);
   const exit = useRef<{ timer?: number; leaveStack?: () => void }>({});
   // Slide out, then tell the owner. The timer (not animationend) ends it, so it also closes with reduced motion.
@@ -190,6 +261,7 @@ export function Sheet(props: { title: string; onClose: () => void; children: Rea
       document.removeEventListener('keydown', onKey);
       document.body.classList.remove('locked');
       if (opener?.isConnected) opener.focus({ preventScroll: true });
+      else fallbackRef.current?.()?.focus({ preventScroll: true });
     };
   }, []);
 
@@ -204,7 +276,7 @@ export function Sheet(props: { title: string; onClose: () => void; children: Rea
             <Icon name="close" />
           </button>
         </header>
-        <div className="sheet-body">{props.children}</div>
+        <div className="sheet-body">{typeof props.children === 'function' ? props.children(close) : props.children}</div>
         {props.footer && <footer className="sheet-foot">{props.footer}</footer>}
       </div>
     </div>
@@ -428,7 +500,8 @@ export function StageMeter({ story }: { story: Story }) {
   return (
     <span className="stage" role="status">
       <span className="bar" aria-hidden="true">
-        <span style={{ width: `${Math.round(overallProgress(story) * 100)}%` }} />
+        {/* Slid in from the left rather than widened: moving it costs no layout, and the rounded end keeps its shape. */}
+        <span style={{ transform: `translateX(${Math.round(overallProgress(story) * 100) - 100}%)` }} />
       </span>
       <span className="stage-text">{stageText(story)}</span>
     </span>

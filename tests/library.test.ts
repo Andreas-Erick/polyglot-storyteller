@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AiCaller } from '../src/lib/ai/caller';
 import { createLibrary, storiesWithoutCover, type LibraryDeps, type LibraryStorage, type TabSync, type SyncMessage } from '../src/lib/library';
 import type { Shelf, Story } from '../src/lib/types';
-import { fakeAi } from './fake-model';
+import { defaultQuiz, fakeAi } from './fake-model';
 import { DEFAULTS, memoryStorage } from './memory-storage';
 
 /** The fake model, but every call waits until the test releases it, so the test can see what runs at once. */
@@ -183,12 +183,76 @@ describe('library', () => {
     const first = all(lib)[0];
     lib.getState().markRead(first.id);
     expect(mem.stories.get(first.id)!.readAt).toBeTypeOf('number');
+    const firstRead = mem.stories.get(first.id)!.readAt;
+
+    // Completed keeps when it was first read; reaching the end again changes nothing.
+    lib.getState().setReading(first.id, 'completed');
+    lib.getState().markRead(first.id);
+    expect(mem.stories.get(first.id)).toMatchObject({ readAt: firstRead, completedAt: expect.any(Number) });
+    // Stepping back forgets the later mark.
+    lib.getState().setReading(first.id, 'read');
+    expect(mem.stories.get(first.id)).toMatchObject({ readAt: firstRead, completedAt: undefined });
+    lib.getState().setReading(first.id, 'new');
+    expect(mem.stories.get(first.id)).toMatchObject({ readAt: undefined, completedAt: undefined });
+    // A story straight to completed is read as well.
+    const second = all(lib)[1];
+    lib.getState().setReading(second.id, 'completed');
+    expect(mem.stories.get(second.id)!.readAt).toBeTypeOf('number');
 
     await lib.getState().eraseEverything();
     expect(lib.getState().shelves).toEqual([]);
     expect(lib.getState().stories).toEqual({});
     expect(lib.getState().settings).toEqual(DEFAULTS);
     expect(mem.stories.size + mem.shelves.size).toBe(0);
+  });
+
+  it('writes questions about a finished story, counts what they cost, and keeps old ones if new ones fail', async () => {
+    const mem = memoryStorage({ settings: { apiKey: 'key' } });
+    let fail = false;
+    const { ai, quizCalls } = fakeAi({
+      quiz: () => {
+        if (fail) throw new Error('boom');
+        return defaultQuiz();
+      },
+    });
+    const { lib } = library(mem.storage, ai);
+    await lib.getState().init();
+    lib.getState().createShelf('is', 'en', 'A1');
+    await until(() => all(lib).every((s) => s.status === 'ready'));
+    const story = all(lib)[0];
+    const usageBefore = story.usage.input;
+
+    lib.getState().makeQuiz(story.id);
+    expect(lib.getState().stories[story.id].quiz?.state).toBe('making');
+    await until(() => lib.getState().stories[story.id].quiz?.state === 'ready');
+    const saved = mem.stories.get(story.id)!;
+    expect(saved.quiz!.questions[0]).toEqual({
+      question: 'Hvað drekkur Anna?',
+      questionTranslation: 'Was trinkt Anna?',
+      answer: 'Hún drekkur kaffi.',
+      answerTranslation: 'Kaffee.',
+    });
+    expect(saved.usage.input).toBe(usageBefore + 10);
+    expect(quizCalls.count).toBe(1);
+
+    fail = true;
+    lib.getState().makeQuiz(story.id);
+    await until(() => lib.getState().stories[story.id].quiz?.state === 'failed');
+    expect(lib.getState().stories[story.id].quiz!.questions).toHaveLength(2);
+  });
+
+  it('asks for a key instead of writing questions without one', async () => {
+    const mem = memoryStorage({ settings: { apiKey: 'key' } });
+    const { ai, quizCalls } = fakeAi({});
+    const { lib } = library(mem.storage, ai);
+    await lib.getState().init();
+    lib.getState().createShelf('is', 'en', 'A1');
+    await until(() => all(lib).every((s) => s.status === 'ready'));
+    lib.getState().updateSettings({ apiKey: '' });
+    const story = all(lib)[0];
+    lib.getState().makeQuiz(story.id);
+    expect(lib.getState().stories[story.id].quiz).toMatchObject({ state: 'failed', error: expect.stringContaining('API key') });
+    expect(quizCalls.count).toBe(0);
   });
 });
 

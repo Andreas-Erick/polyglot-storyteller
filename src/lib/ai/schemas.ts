@@ -67,3 +67,16 @@ export const GlossCheckSchema = z.object({
   text_concerns: z.array(z.object({ n: z.number().int(), reason: z.string() })),
 });
 export type GlossCheckOutput = z.infer<typeof GlossCheckSchema>;
+
+/** Comprehension questions, made on request once a story is finished. */
+export const QuizSchema = z.object({
+  questions: z.array(
+    z.object({
+      question: z.string(),
+      question_translation: z.string(),
+      answer: z.string(),
+      answer_translation: z.string(),
+    }),
+  ),
+});
+export type QuizOutput = z.infer<typeof QuizSchema>;

@@ -1,5 +1,5 @@
 import type { AiCaller, AiRequest } from '../src/lib/ai/caller';
-import { AuthorSchema, GlossCheckSchema, GlossSchema, ProofSchema } from '../src/lib/ai/schemas';
+import { AuthorSchema, GlossCheckSchema, GlossSchema, ProofSchema, QuizSchema } from '../src/lib/ai/schemas';
 
 /** A stand-in for Claude: answers each of the four pipeline prompts with predictable, schema-valid replies. */
 
@@ -8,6 +8,7 @@ export type Handlers = {
   proof?: (round: number, user: string) => unknown;
   gloss?: (call: number, user: string) => unknown;
   check?: (user: string) => unknown;
+  quiz?: (user: string) => unknown;
 };
 
 export const cleanProof = { issues: [], unsure: [], level_fit: 'fits', confidence: 'high' };
@@ -28,6 +29,8 @@ export function glossEverything(user: string) {
 
 export function fakeAi(handlers: Handlers) {
   const calls = { author: 0, proof: 0, gloss: 0, check: 0 };
+  // Counted apart: questions are not part of making a story.
+  const quizCalls = { count: 0 };
   const ai: AiCaller = async <T>(request: AiRequest<T>) => {
     let data: unknown;
     if (request.schema === (AuthorSchema as unknown)) {
@@ -42,12 +45,15 @@ export function fakeAi(handlers: Handlers) {
     } else if (request.schema === (GlossCheckSchema as unknown)) {
       calls.check++;
       data = handlers.check ? handlers.check(request.user) : cleanCheck;
+    } else if (request.schema === (QuizSchema as unknown)) {
+      quizCalls.count++;
+      data = handlers.quiz ? handlers.quiz(request.user) : defaultQuiz();
     } else {
       throw new Error('unexpected schema');
     }
     return { data: request.schema.parse(data), usage: { input: 10, output: 5 } };
   };
-  return { ai, calls };
+  return { ai, calls, quizCalls };
 }
 
 export function defaultAuthor() {
@@ -56,5 +62,14 @@ export function defaultAuthor() {
     summary: 'Anna trinkt Kaffee.',
     paragraphs: [['Anna drekkur kaffi.', 'Hún  er glöð. '], [''], ['„Takk!“ segir hún.']],
     emoji: '☕',
+  };
+}
+
+export function defaultQuiz() {
+  return {
+    questions: [
+      { question: 'Hvað drekkur Anna?', question_translation: 'Was trinkt Anna?', answer: ' Hún drekkur  kaffi. ', answer_translation: 'Kaffee.' },
+      { question: 'Er hún glöð?', question_translation: 'Ist sie froh?', answer: 'Já.', answer_translation: 'Ja.' },
+    ],
   };
 }

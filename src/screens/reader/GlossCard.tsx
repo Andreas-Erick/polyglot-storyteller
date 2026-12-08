@@ -29,6 +29,8 @@ export function GlossCard(props: {
   shelf: Shelf;
   selection: Selection;
   sheet: boolean;
+  /** True while the phone sheet slides away. */
+  leaving?: boolean;
   cardRef: RefObject<HTMLDivElement | null>;
   style: CSSProperties;
   onMore: () => void;
@@ -66,7 +68,7 @@ export function GlossCard(props: {
   return (
     <div
       ref={props.cardRef}
-      className={`gloss-card detail${sheet ? ' sheet' : ''}`}
+      className={`gloss-card detail${sheet ? ' sheet' : ''}${props.leaving ? ' leaving' : ''}`}
       style={props.style}
       dir="ltr"
       role="dialog"

@@ -116,8 +116,33 @@ export interface Story {
   usage: Usage;
   model: string;
   createdAt: number;
+  /** When the reader first reached the end, or marked it read. */
   readAt?: number;
+  /** When the reader marked it completed: they got everything out of it. */
+  completedAt?: number;
+  /** Questions about the story, made when the reader asks for them. */
+  quiz?: Quiz;
 }
+
+/** One question about a story, with the answer the reader can check theirs against. */
+export interface QuizQuestion {
+  /** In the language being learned. */
+  question: string;
+  /** The question in the reader's language. */
+  questionTranslation: string;
+  /** A short model answer in the language being learned. */
+  answer: string;
+  answerTranslation: string;
+}
+
+export interface Quiz {
+  state: 'making' | 'ready' | 'failed';
+  questions: QuizQuestion[];
+  error?: string;
+}
+
+/** Where a finished story stands for the reader: not read yet, read once or a few times, or done with. */
+export type Reading = 'new' | 'read' | 'completed';
 
 /** What a book cover shows besides its level colour. */
 export type CoverStyle = 'color' | 'emoji' | 'image';

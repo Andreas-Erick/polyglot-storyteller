@@ -1,15 +1,18 @@
 import { Cover, Icon } from '../components/parts';
 import { LENGTH_INFO, activeKey, PROVIDERS, providerOf } from '../lib/catalog';
 import { lang } from '../lib/languages';
-import { isInProgress, nextToRead, shelfSummary, stageShort } from '../lib/status';
+import { isInProgress, nextToRead, READING_INFO, readingOf, shelfSummary, stageShort } from '../lib/status';
 import { useStore } from '../lib/store';
 import type { Shelf, Story } from '../lib/types';
 import { href } from '../router';
 import { useAppActions } from '../components/AppShell';
 
 /** What a book in a rail says under its cover. */
-function bookMeta(story: Story): { text: string; tone: 'new' | 'muted' | 'busy' | 'stopped' } {
-  if (story.status === 'ready') return story.readAt ? { text: 'Read', tone: 'muted' } : { text: 'New', tone: 'new' };
+function bookMeta(story: Story): { text: string; tone: 'new' | 'muted' | 'busy' | 'stopped' | 'completed' } {
+  if (story.status === 'ready') {
+    const reading = readingOf(story);
+    return { text: READING_INFO[reading].label, tone: reading === 'read' ? 'muted' : reading };
+  }
   if (story.status === 'failed') return { text: 'Stopped', tone: 'stopped' };
   return { text: stageShort(story), tone: 'busy' };
 }

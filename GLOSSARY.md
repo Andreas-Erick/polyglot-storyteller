@@ -12,6 +12,10 @@ The words this codebase uses for its domain. Code, tests and reviews should use 
 
 **Unread**: a story that is ready and has not been read to the end. Reaching the end of a story marks it read.
 
+**Reading**: where the reader stands with a ready story: *new* (unread), *read* (read once or a few times, with more to get from it) or *completed* (they got everything out of it). Reaching the end makes a story read; completed is only ever chosen by the reader, at the end of the story or from the shelf.
+
+**Quiz**: comprehension questions about a ready story, in the language being learned with a translation, each with a short model answer. Written by one model call only when the reader asks, at the end of the story; not a stage. The reader answers on their own and judges themselves; the app grades nothing and keeps no answers.
+
 **Library**: all shelves, stories and settings on this device, together with the story queue (`src/lib/library.ts`). Storage and the model caller are adapters passed in.
 
 **Story queue**: the Library's rule that at most two stories are made at once, in the order they were asked for; deleting a story cancels it, and it never comes back.

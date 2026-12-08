@@ -1,5 +1,5 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { Icon, LevelChip, Screen } from '../components/parts';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { Icon, LevelChip, ReadingPicker, Screen } from '../components/parts';
 import { LENGTH_INFO, nextLevel, pick } from '../lib/catalog';
 import { lang } from '../lib/languages';
 import { openOverlay } from '../lib/overlays';
@@ -7,16 +7,22 @@ import { useStore } from '../lib/store';
 import { CheckReport } from './reader/CheckReport';
 import { GlossCard, type Selection } from './reader/GlossCard';
 import { placeCard } from './reader/placeCard';
+import { QuizCard } from './reader/QuizCard';
 import { useWordGestures, type WordAt } from './reader/useWordGestures';
 import type { Sentence, Story, TopicSpec } from '../lib/types';
 import { go, href } from '../router';
 
 const NO_SPACE_LANGUAGES = new Set(['ja', 'zh', 'th']);
 
+const lessMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 /** Smooth scrolling, unless the reader asked for less motion. */
 function scrollBehavior(): ScrollBehavior {
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+  return lessMotion() ? 'auto' : 'smooth';
 }
+
+/** How long the phone word sheet takes to slide away; matches .gloss-card.sheet.leaving in styles.css. */
+const SHEET_EXIT_MS = 180;
 
 
 /* ------------------------------ sentence ------------------------------ */
@@ -94,6 +100,31 @@ export function Reader({ storyId }: { storyId: string }) {
   const narrow = useNarrowScreen();
   const sheet = narrow && selection?.mode === 'detail';
 
+  // The phone sheet slides away before it unmounts; the short card and the desktop card close at once.
+  const [leaving, setLeaving] = useState(false);
+  const leaveTimer = useRef<number | undefined>(undefined);
+  const sheetNow = useRef(sheet);
+  sheetNow.current = sheet;
+  const stopLeaving = () => {
+    window.clearTimeout(leaveTimer.current);
+    leaveTimer.current = undefined;
+    setLeaving(false);
+  };
+  const closeCard = useCallback(() => {
+    if (leaveTimer.current !== undefined) return;
+    if (!sheetNow.current || lessMotion()) {
+      setSelection(null);
+      return;
+    }
+    setLeaving(true);
+    leaveTimer.current = window.setTimeout(() => {
+      leaveTimer.current = undefined;
+      setLeaving(false);
+      setSelection(null);
+    }, SHEET_EXIT_MS);
+  }, []);
+  useEffect(() => () => window.clearTimeout(leaveTimer.current), []);
+
   // Place the card above the word, or below it when there is no room.
   // On a phone the detailed card is a sheet at the bottom of the screen.
   useLayoutEffect(() => {
@@ -149,28 +180,30 @@ export function Reader({ storyId }: { storyId: string }) {
 
   // Close with Escape or Back (through the overlay stack), or on a tap outside the card and the words.
   const hasSelection = selection !== null;
-  useEffect(() => (hasSelection ? openOverlay(() => setSelection(null)) : undefined), [hasSelection]);
+  useEffect(() => (hasSelection ? openOverlay(closeCard) : undefined), [hasSelection, closeCard]);
   useEffect(() => {
     if (!selection) return;
     const onPointer = (e: PointerEvent) => {
       const target = e.target instanceof Element ? e.target : null;
       if (target?.closest('.gloss-card') || target?.closest('[data-s][data-t]')) return;
-      setSelection(null);
+      closeCard();
     };
     document.addEventListener('pointerdown', onPointer);
     return () => {
       document.removeEventListener('pointerdown', onPointer);
     };
-  }, [selection]);
+  }, [selection, closeCard]);
 
   const open = (at: WordAt, mode: Selection['mode']) => {
+    // A word tapped while the sheet slides away opens straight away.
+    stopLeaving();
     setCardStyle({ visibility: 'hidden' });
     setSelection({ ...at, mode });
   };
   const gestures = useWordGestures({
     // Tapping the word whose short card is open closes it again.
     onTap: (at) =>
-      selection?.s === at.s && selection.t === at.t && selection.mode === 'quick' ? setSelection(null) : open(at, 'quick'),
+      selection?.s === at.s && selection.t === at.t && selection.mode === 'quick' ? closeCard() : open(at, 'quick'),
     onHold: (at) => open(at, 'detail'),
   });
 
@@ -222,7 +255,8 @@ export function Reader({ storyId }: { storyId: string }) {
   };
 
   return (
-    <Screen className="reader">
+    // The text size reaches the questions after the story too, not only the story itself.
+    <Screen className="reader" style={{ '--scale': textScale } as CSSProperties}>
       <header className="appbar reader-bar">
         <a className="round-btn" href={href({ name: 'shelf', id: shelf.id })} aria-label={`Back to the ${target.name} shelf`}>
           <Icon name="back" />
@@ -282,7 +316,8 @@ export function Reader({ storyId }: { storyId: string }) {
             cardRef={cardRef}
             style={sheet ? {} : cardStyle}
             onMore={() => open({ s: selection.s, t: selection.t }, 'detail')}
-            onClose={() => setSelection(null)}
+            leaving={leaving}
+            onClose={closeCard}
           />
         )}
       </div>
@@ -291,6 +326,8 @@ export function Reader({ storyId }: { storyId: string }) {
         <div className="card finish-card">
           <span className="big-emoji" aria-hidden="true">🎉</span>
           <h2>You finished the story</h2>
+          <p className="finish-ask">Is there more to get from it?</p>
+          <ReadingPicker story={story} choices={['read', 'completed']} />
           <div className="finish-actions">
             <button type="button" className="btn primary wide" onClick={() => another(story.level)}>
               <Icon name="sparkle" /> Another {story.level} story
@@ -305,6 +342,7 @@ export function Reader({ storyId }: { storyId: string }) {
             </a>
           </div>
         </div>
+        <QuizCard story={story} shelf={shelf} />
         <CheckReport story={story} shelf={shelf} />
       </div>
     </Screen>
