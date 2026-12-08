@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AiCaller } from '../src/lib/ai/caller';
-import { createLibrary, type LibraryStorage, type TabSync, type SyncMessage } from '../src/lib/library';
+import { createLibrary, storiesWithoutCover, type LibraryDeps, type LibraryStorage, type TabSync, type SyncMessage } from '../src/lib/library';
 import type { Shelf, Story } from '../src/lib/types';
 import { fakeAi } from './fake-model';
 import { DEFAULTS, memoryStorage } from './memory-storage';
@@ -35,13 +35,14 @@ async function until(condition: () => boolean, onTick: () => void = () => {}) {
   throw new Error('condition was never met');
 }
 
-function library(storage: LibraryStorage, ai: AiCaller, concurrency = 2, sync?: TabSync) {
+function library(storage: LibraryStorage, ai: AiCaller, concurrency = 2, sync?: TabSync, drawCover?: LibraryDeps['drawCover']) {
   const models: string[] = [];
   const connections: { provider: string; key: string; model: string }[] = [];
   const lib = createLibrary({
     storage,
     concurrency,
     sync,
+    drawCover,
     connect: async (provider, key, model) => {
       models.push(model);
       connections.push({ provider, key, model });
@@ -278,5 +279,88 @@ describe('library in two tabs', () => {
     await until(() => Object.values(a.getState().stories).every((s) => s.status === 'ready'), model.releaseAll);
     expect(a.getState().stories[running.id]).toBeUndefined();
     expect(mem.stories.has(running.id)).toBe(false);
+  });
+});
+
+describe('cover pictures', () => {
+  const picture = { mimeType: 'image/png', bytes: new Uint8Array([1, 2, 3]) };
+
+  /** A picture painter that records what it was asked and answers with `answer`. */
+  function painter(answer: () => Promise<typeof picture> = async () => picture) {
+    const calls: { key: string; prompt: string }[] = [];
+    const drawCover: LibraryDeps['drawCover'] = async (key, prompt) => {
+      calls.push({ key, prompt });
+      return answer();
+    };
+    return { drawCover, calls };
+  }
+
+  it('paints each new story with the Gemini key, even when Claude writes, and keeps the picture apart', async () => {
+    const mem = memoryStorage({ settings: { apiKey: 'claude-key', geminiKey: 'gemini-key', coverStyle: 'image' } });
+    const paint = painter();
+    const { lib } = library(mem.storage, fakeAi({}).ai, 2, undefined, paint.drawCover);
+    await lib.getState().init();
+
+    lib.getState().createShelf('is', 'en', 'A1');
+    await until(() => all(lib).every((s) => s.status === 'ready' && s.cover?.state === 'ready'));
+    expect(paint.calls).toHaveLength(3);
+    expect(paint.calls.every((c) => c.key === 'gemini-key' && c.prompt.includes('"Kaffi"'))).toBe(true);
+    expect(mem.covers.size).toBe(3);
+    // The stored story does not carry the image.
+    expect(JSON.stringify([...mem.stories.values()])).not.toContain('bytes');
+  });
+
+  it('paints nothing with emoji covers, or without a Gemini key', async () => {
+    for (const settings of [{ apiKey: 'k', geminiKey: 'g', coverStyle: 'emoji' as const }, { apiKey: 'k', coverStyle: 'image' as const }]) {
+      const mem = memoryStorage({ settings });
+      const paint = painter();
+      const { lib } = library(mem.storage, fakeAi({}).ai, 2, undefined, paint.drawCover);
+      await lib.getState().init();
+      lib.getState().createShelf('is', 'en', 'A1');
+      await until(() => all(lib).every((s) => s.status === 'ready'));
+      lib.getState().drawMissingCovers();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(paint.calls).toHaveLength(0);
+      expect(all(lib).every((s) => s.cover === undefined)).toBe(true);
+    }
+  });
+
+  it('a failed picture never stops the story, and can be painted again later', async () => {
+    const mem = memoryStorage({ settings: { apiKey: 'k', geminiKey: 'g', coverStyle: 'image' } });
+    let refuse = true;
+    const paint = painter(async () => {
+      if (refuse) throw new Error('quota');
+      return picture;
+    });
+    const { lib } = library(mem.storage, fakeAi({}).ai, 1, undefined, paint.drawCover);
+    await lib.getState().init();
+    lib.getState().createShelf('is', 'en', 'A1');
+
+    await until(() => all(lib).every((s) => s.status === 'ready' && s.cover?.state === 'failed'));
+    expect(all(lib)[0].cover?.error).toBeTruthy();
+    expect(storiesWithoutCover(lib.getState().stories)).toHaveLength(3);
+
+    refuse = false;
+    lib.getState().drawMissingCovers();
+    await until(() => all(lib).every((s) => s.cover?.state === 'ready'));
+    expect(storiesWithoutCover(lib.getState().stories)).toHaveLength(0);
+  });
+
+  it('deleting a story stops its picture and removes it', async () => {
+    const mem = memoryStorage({ settings: { apiKey: 'k', geminiKey: 'g', coverStyle: 'image' } });
+    const release: (() => void)[] = [];
+    const paint = painter(() => new Promise((resolve) => release.push(() => resolve(picture))));
+    const { lib } = library(mem.storage, fakeAi({}).ai, 2, undefined, paint.drawCover);
+    await lib.getState().init();
+    lib.getState().createShelf('is', 'en', 'A1');
+
+    await until(() => all(lib).some((s) => s.cover?.state === 'drawing'));
+    const painting = all(lib).find((s) => s.cover?.state === 'drawing')!;
+    lib.getState().deleteStory(painting.id);
+    release.splice(0).forEach((go) => go());
+
+    await until(() => all(lib).every((s) => s.status === 'ready' && s.cover?.state === 'ready'), () => release.splice(0).forEach((go) => go()));
+    expect(mem.covers.has(painting.id)).toBe(false);
+    expect(lib.getState().stories[painting.id]).toBeUndefined();
   });
 });

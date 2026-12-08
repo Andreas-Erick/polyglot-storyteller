@@ -104,6 +104,8 @@ export interface Story {
   summary: string;
   /** One emoji the writer chose for the cover. Missing on stories written before covers had one. */
   emoji?: string;
+  /** The drawn cover picture, when pictures are on. The image itself is stored apart from the story (db.ts). */
+  cover?: { state: 'drawing' | 'ready' | 'failed'; error?: string };
   sentences: Sentence[];
   status: StoryStatus;
   /** 0..1 progress within the current stage, when known. */
@@ -115,6 +117,15 @@ export interface Story {
   model: string;
   createdAt: number;
   readAt?: number;
+}
+
+/** What a book cover shows besides its level colour. */
+export type CoverStyle = 'color' | 'emoji' | 'image';
+
+/** A drawn cover picture, as stored. */
+export interface CoverImage {
+  mimeType: string;
+  bytes: Uint8Array;
 }
 
 export interface Settings {
@@ -129,4 +140,6 @@ export interface Settings {
   remoteModels: { claude?: { id: string; label: string }[]; gemini?: { id: string; label: string }[] };
   /** Reader text size multiplier. */
   textScale: number;
+  /** Colour only, the writer's emoji, or a picture drawn by Gemini. */
+  coverStyle: CoverStyle;
 }

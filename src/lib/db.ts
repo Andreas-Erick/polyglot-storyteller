@@ -1,19 +1,24 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import type { Settings, Shelf, Story } from './types';
+import type { CoverImage, Settings, Shelf, Story } from './types';
 import { DEFAULT_MODEL } from './catalog';
 
 interface Schema extends DBSchema {
   shelves: { key: string; value: Shelf };
   stories: { key: string; value: Story };
+  /** Cover pictures by story id, kept out of the stories so a story stays small to save and to send between tabs. */
+  covers: { key: string; value: CoverImage };
 }
 
 let dbPromise: Promise<IDBPDatabase<Schema>> | null = null;
 
 function db(): Promise<IDBPDatabase<Schema>> {
-  dbPromise ??= openDB<Schema>('polyglot-storyteller', 1, {
-    upgrade(database) {
-      database.createObjectStore('shelves', { keyPath: 'id' });
-      database.createObjectStore('stories', { keyPath: 'id' });
+  dbPromise ??= openDB<Schema>('polyglot-storyteller', 2, {
+    upgrade(database, oldVersion) {
+      if (oldVersion < 1) {
+        database.createObjectStore('shelves', { keyPath: 'id' });
+        database.createObjectStore('stories', { keyPath: 'id' });
+      }
+      if (oldVersion < 2) database.createObjectStore('covers');
     },
   });
   return dbPromise;
@@ -38,12 +43,21 @@ export async function saveStory(story: Story): Promise<void> {
 }
 
 export async function removeStory(id: string): Promise<void> {
-  await (await db()).delete('stories', id);
+  const database = await db();
+  await Promise.all([database.delete('stories', id), database.delete('covers', id)]);
+}
+
+export async function saveCover(storyId: string, image: CoverImage): Promise<void> {
+  await (await db()).put('covers', image, storyId);
+}
+
+export async function loadCover(storyId: string): Promise<CoverImage | undefined> {
+  return (await db()).get('covers', storyId);
 }
 
 export async function clearLibrary(): Promise<void> {
   const database = await db();
-  await Promise.all([database.clear('shelves'), database.clear('stories')]);
+  await Promise.all([database.clear('shelves'), database.clear('stories'), database.clear('covers')]);
 }
 
 const SETTINGS_KEY = 'polyglot-storyteller.settings';
@@ -56,6 +70,7 @@ export const DEFAULT_SETTINGS: Settings = {
   interests: [],
   onboarded: false,
   textScale: 1,
+  coverStyle: 'emoji',
 };
 
 export function loadSettings(): Settings {

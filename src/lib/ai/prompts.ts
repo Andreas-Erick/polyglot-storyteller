@@ -1,6 +1,6 @@
 import { LEVEL_INFO, LENGTH_INFO, presetTopic } from '../catalog';
 import { lang, promptName } from '../languages';
-import type { Level, Sentence, StoryLength, Token, TopicSpec } from '../types';
+import type { Level, Sentence, Shelf, Story, StoryLength, Token, TopicSpec } from '../types';
 
 /**
  * The four prompts behind every story.
@@ -365,4 +365,39 @@ export function glossCheckPrompt(input: {
     'Check these annotations.',
   ].join('\n');
   return { system: GLOSS_CHECK_SYSTEM, user };
+}
+
+/* ---------------------------- cover picture ---------------------------- */
+
+/** Each level's cover colour, so a picture sits with the level colours on the shelf. */
+const LEVEL_PALETTE: Record<Level, string> = {
+  A1: 'deep green',
+  A2: 'teal',
+  B1: 'blue',
+  B2: 'violet',
+  C1: 'purple and plum',
+  C2: 'garnet red',
+};
+
+/** What the picture model is asked to draw for a story's cover. Plain text: image models take no system prompt. */
+export function coverPrompt(
+  story: Pick<Story, 'title' | 'summary' | 'emoji' | 'level'>,
+  shelf: Pick<Shelf, 'targetLang'>,
+): string {
+  const language = lang(shelf.targetLang).name;
+  return [
+    'Paint the cover illustration for a short story.',
+    `The story is written in ${language}. Its title is "${story.title}".`,
+    story.summary ? `What it is about: ${story.summary}` : null,
+    story.emoji ? `Its central motif is ${story.emoji}.` : null,
+    `Unless the story says otherwise, set it in a place where ${language} is spoken.`,
+    '',
+    'Style: a calm, painterly illustration with one clear focal point, simple shapes, soft light and a rich palette built around ' +
+      `${LEVEL_PALETTE[story.level]}. Portrait format filled edge to edge: no border, no frame, no book or mock-up.`,
+    'Keep the bottom third simple and fairly dark, because the title is printed over it.',
+    'Absolutely no text of any kind in the picture: no letters, words, numbers, signs, logos or signatures.',
+    'Suitable for a general audience.',
+  ]
+    .filter((line) => line !== null)
+    .join('\n');
 }

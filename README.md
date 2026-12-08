@@ -26,6 +26,9 @@ Claude or Gemini with your own API key; there is no server.
 - **Checked twice.** An independent proofreader and an independent
   lexicographer review each story; whatever they could not verify is
   marked in the text instead of guessed.
+- **Book covers** in the level's colour, with an emoji the writer picks
+  for the story, or a picture painted by Gemini (Settings, "Book
+  covers"; uses your Gemini key).
 - **Offline reading** of finished stories, on the web and on Android.
 
 ## Goals and non-goals

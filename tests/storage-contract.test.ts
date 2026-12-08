@@ -59,6 +59,21 @@ describe.each([
     expect(await storage.loadLibrary()).toEqual({ shelves: [], stories: [] });
   });
 
+  it('keeps cover pictures apart from the stories, and removes them with their story', async () => {
+    const picture = { mimeType: 'image/png', bytes: new Uint8Array([137, 80, 78, 71]) };
+    await storage.saveStory(story('s1'));
+    await storage.saveStory(story('s2'));
+    await storage.saveCover('s1', picture);
+    await storage.saveCover('s2', picture);
+    expect(await storage.loadCover('s1')).toEqual(picture);
+    expect((await storage.loadLibrary()).stories).toEqual([story('s1'), story('s2')]);
+
+    await storage.removeStory('s1');
+    expect(await storage.loadCover('s1')).toBeUndefined();
+    await storage.clearLibrary();
+    expect(await storage.loadCover('s2')).toBeUndefined();
+  });
+
   it('keeps settings, and forgets them back to the defaults', () => {
     const defaults = storage.loadSettings();
     storage.saveSettings({ ...defaults, apiKey: 'key', textScale: 1.2 });

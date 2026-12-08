@@ -4,6 +4,8 @@ import { ProviderSwitch } from '../components/ProviderSwitch';
 import { useState } from 'react';
 import { PROVIDER_API } from '../lib/ai/providers';
 import { keyOf, modelChoices, PROVIDERS, providerOf, type Provider } from '../lib/catalog';
+import { storiesWithoutCover } from '../lib/library';
+import type { CoverStyle } from '../lib/types';
 import { useStore } from '../lib/store';
 import { go } from '../router';
 
@@ -67,6 +69,87 @@ function RefreshModels({ provider }: { provider: Provider }) {
   );
 }
 
+const COVER_STYLES: { id: CoverStyle; label: string; blurb: string }[] = [
+  { id: 'color', label: 'Colours only', blurb: "The level's colour and a pattern." },
+  { id: 'emoji', label: 'An emoji', blurb: 'The writer picks one emoji for each story. No extra cost.' },
+  {
+    id: 'image',
+    label: 'A picture',
+    blurb: 'Gemini paints a picture for each new story, using your Gemini key even when Claude writes. Each picture is a small extra charge on that key.',
+  },
+];
+
+/** Book covers: colour, emoji or a drawn picture, and the Gemini key and catch-up drawing that pictures need. */
+function CoverSettings() {
+  const coverStyle = useStore((s) => s.settings.coverStyle);
+  const geminiKey = useStore((s) => s.settings.geminiKey);
+  const writer = useStore((s) => providerOf(s.settings.model));
+  const stories = useStore((s) => s.stories);
+  const updateSettings = useStore((s) => s.updateSettings);
+  const drawMissingCovers = useStore((s) => s.drawMissingCovers);
+
+  const missing = storiesWithoutCover(stories);
+  const drawing = Object.values(stories).filter((s) => s.cover?.state === 'drawing').length;
+  const lastFailure = missing
+    .filter((s) => s.cover?.state === 'failed')
+    .sort((a, b) => b.createdAt - a.createdAt)[0]?.cover?.error;
+
+  return (
+    <section className="group">
+      <h2 className="group-title">Book covers</h2>
+      <div className="card list" role="radiogroup" aria-label="Book covers">
+        {COVER_STYLES.map((style) => (
+          <label key={style.id} className={`list-row radio${coverStyle === style.id ? ' on' : ''}`}>
+            <input type="radio" name="cover-style" checked={coverStyle === style.id} onChange={() => updateSettings({ coverStyle: style.id })} />
+            <span className="list-text">
+              <strong>{style.label}</strong>
+              <span className="muted small">{style.blurb}</span>
+            </span>
+            <span className="radio-dot" aria-hidden="true" />
+          </label>
+        ))}
+      </div>
+
+      {coverStyle === 'image' &&
+        (!geminiKey ? (
+          writer === 'gemini' ? (
+            <p className="hint">Add your Gemini API key above to get pictures. Until then covers show the emoji.</p>
+          ) : (
+            <div className="card">
+              <span className="overline">Gemini API key, for the pictures</span>
+              <ApiKeyField provider="gemini" saveLabel="Check and save" />
+            </div>
+          )
+        ) : (
+          <div className="stack-sm">
+            {drawing > 0 ? (
+              <p className="hint" role="status">
+                Painting {drawing === 1 ? 'a picture' : `${drawing} pictures`}…
+              </p>
+            ) : (
+              missing.length > 0 && (
+                <div className="actions">
+                  <button type="button" className="btn small" onClick={drawMissingCovers}>
+                    <Icon name="sparkle" size={17} />
+                    Paint {missing.length === 1 ? 'the missing picture' : `${missing.length} missing pictures`}
+                  </button>
+                  <span className="hint">
+                    {missing.length === 1 ? 'One finished story has' : `${missing.length} finished stories have`} no picture yet.
+                  </span>
+                </div>
+              )
+            )}
+            {lastFailure && drawing === 0 && (
+              <p className="error small" role="status">
+                The last picture failed: {lastFailure}
+              </p>
+            )}
+          </div>
+        ))}
+    </section>
+  );
+}
+
 export function SettingsScreen() {
   const settings = useStore((s) => s.settings);
   const updateSettings = useStore((s) => s.updateSettings);
@@ -111,6 +194,8 @@ export function SettingsScreen() {
           </>
         )}
       </section>
+
+      <CoverSettings />
 
       <section className="group">
         <h2 className="group-title">

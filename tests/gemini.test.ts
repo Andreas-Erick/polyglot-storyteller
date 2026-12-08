@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { AuthorSchema, GlossCheckSchema, GlossSchema, ProofSchema } from '../src/lib/ai/schemas';
-import { createGeminiCaller, geminiSchema, listGeminiModels, readGeminiReply, verifyGeminiKey, type FetchLike, type GeminiReply } from '../src/lib/ai/gemini';
+import { COVER_MODEL, createGeminiCaller, drawGeminiCover, geminiSchema, listGeminiModels, readGeminiReply, verifyGeminiKey, type FetchLike, type GeminiReply } from '../src/lib/ai/gemini';
 
 const Schema = z.object({ word: z.string() });
 
@@ -174,5 +174,40 @@ describe('listGeminiModels', () => {
   it('explains a rejected key', async () => {
     const { fetch } = scriptedFetch(apiError(400, 'API key not valid.', 'API_KEY_INVALID'));
     await expect(listGeminiModels('bad', { fetch })).rejects.toMatchObject({ kind: 'auth' });
+  });
+});
+
+describe('drawGeminiCover', () => {
+  const png = btoa(String.fromCharCode(137, 80, 78, 71));
+  const draft = btoa('draft');
+  const pictureReply = (parts: unknown[], over: Record<string, unknown> = {}) =>
+    json(200, { candidates: [{ finishReason: 'STOP', content: { parts } }], ...over });
+
+  it('asks the picture model for a portrait image only, and returns the finished picture, not a draft', async () => {
+    const { fetch, requests } = scriptedFetch(
+      pictureReply([{ text: 'Here is your cover.' }, { inlineData: { mimeType: 'image/jpeg', data: draft }, thought: true }, { inlineData: { mimeType: 'image/png', data: png } }]),
+    );
+    const image = await drawGeminiCover('key', 'A lighthouse.', { fetch, sleep: noWait });
+
+    expect(image).toEqual({ mimeType: 'image/png', bytes: new Uint8Array([137, 80, 78, 71]) });
+    expect(requests[0].url).toContain(`/models/${COVER_MODEL}:generateContent`);
+    expect(requests[0].body.generationConfig).toEqual({ responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '2:3' } });
+    expect(new Headers(requests[0].init.headers).get('x-goog-api-key')).toBe('key');
+  });
+
+  it('retries a rate limit, and says so plainly when the picture is refused or missing', async () => {
+    const retried = scriptedFetch(apiError(429, 'slow down'), pictureReply([{ inlineData: { mimeType: 'image/png', data: png } }]));
+    await expect(drawGeminiCover('key', 'x', { fetch: retried.fetch, sleep: noWait })).resolves.toMatchObject({ mimeType: 'image/png' });
+
+    const refused = scriptedFetch(json(200, { candidates: [{ finishReason: 'IMAGE_SAFETY' }] }));
+    await expect(drawGeminiCover('key', 'x', { fetch: refused.fetch, sleep: noWait })).rejects.toMatchObject({ kind: 'refusal' });
+
+    const textOnly = scriptedFetch(pictureReply([{ text: 'I cannot draw that.' }]));
+    await expect(drawGeminiCover('key', 'x', { fetch: textOnly.fetch, sleep: noWait })).rejects.toMatchObject({ kind: 'invalid' });
+  });
+
+  it('names the picture model when the key cannot use it', async () => {
+    const { fetch } = scriptedFetch(apiError(404, 'not found'));
+    await expect(drawGeminiCover('key', 'x', { fetch, sleep: noWait })).rejects.toThrow(COVER_MODEL);
   });
 });

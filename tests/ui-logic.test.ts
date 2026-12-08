@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { coverPrompt } from '../src/lib/ai/prompts';
 import { coverEmblem } from '../src/lib/catalog';
 import { closeTopOverlay, openOverlay } from '../src/lib/overlays';
 import { beingMade, isUnread, nextToRead, overallProgress, shelfSummary, stageText } from '../src/lib/status';
@@ -96,5 +97,18 @@ describe('coverEmblem', () => {
     expect(coverEmblem({ emoji: '🗼', topic: { kind: 'preset', id: 'travel' } })).toBe('🗼');
     expect(coverEmblem({ topic: { kind: 'preset', id: 'travel' } })).toBe('🧳');
     expect(coverEmblem({ topic: { kind: 'custom', text: 'Vikings' } })).toBeUndefined();
+  });
+});
+
+describe('coverPrompt', () => {
+  it('describes the story, ties the palette to the level, and forbids text in the picture', () => {
+    const prompt = coverPrompt({ title: 'Vitinn', summary: 'A keeper finds a letter.', emoji: '🗼', level: 'B1' }, { targetLang: 'is' });
+    expect(prompt).toContain('"Vitinn"');
+    expect(prompt).toContain('A keeper finds a letter.');
+    expect(prompt).toContain('🗼');
+    expect(prompt).toContain('blue');
+    expect(prompt).toMatch(/no text/i);
+    // Optional lines leave no gaps.
+    expect(coverPrompt({ title: 'T', summary: '', level: 'A1' }, { targetLang: 'is' })).not.toMatch(/\n\n\n/);
   });
 });

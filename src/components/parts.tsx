@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { coverEmblem, INTEREST_SUGGESTIONS, LEVEL_INFO } from '../lib/catalog';
 import { LANGUAGES, lang } from '../lib/languages';
 import { openOverlay } from '../lib/overlays';
+import { useStore } from '../lib/store';
+import { useCoverPicture } from './coverPicture';
 import { isInProgress, isUnread, overallProgress, stageShort, stageText } from '../lib/status';
 import { LEVELS, type Level, type Story } from '../lib/types';
 
@@ -78,7 +80,10 @@ export function hashOf(text: string): number {
 
 /* -------------------------------- cover ------------------------------- */
 
-/** A generated book cover: the level sets the colour, the story id sets the pattern, and an emoji stands for the story. */
+/**
+ * A generated book cover: the level sets the colour and the story id the pattern. Depending on the cover setting it
+ * also shows the story's emoji, or its drawn picture (with the emoji until the picture exists).
+ */
 export function Cover({
   story,
   size = 'md',
@@ -94,7 +99,9 @@ export function Cover({
   const h = hashOf(story.id);
   const busy = isInProgress(story);
   const failed = story.status === 'failed';
-  const emblem = coverEmblem(story);
+  const coverStyle = useStore((s) => s.settings.coverStyle);
+  const picture = useCoverPicture(story.id, coverStyle === 'image' && story.cover?.state === 'ready');
+  const emblem = coverStyle === 'color' || picture ? undefined : coverEmblem(story);
   const style = {
     '--px': `${15 + (h % 70)}%`,
     '--py': `${10 + ((h >> 3) % 60)}%`,
@@ -102,10 +109,16 @@ export function Cover({
   } as CSSProperties;
   return (
     <div
-      className={`cover lvl-${story.level.toLowerCase()} pat-${h % 4} ${size}${busy ? ' busy' : ''}${failed ? ' failed' : ''}`}
+      className={`cover lvl-${story.level.toLowerCase()} pat-${h % 4} ${size}${busy ? ' busy' : ''}${failed ? ' failed' : ''}${picture ? ' pictured' : ''}`}
       style={style}
       aria-hidden="true"
     >
+      {picture && (
+        <>
+          <img className="cover-picture" src={picture} alt="" draggable={false} />
+          <span className="cover-scrim" />
+        </>
+      )}
       <span className="cover-level">{story.level}</span>
       {isUnread(story) && <span className="cover-ribbon" />}
       {emblem && <span className="cover-emblem">{emblem}</span>}

@@ -8,4 +8,5 @@ export const useStore = createLibrary({
   storage: db,
   sync: browserTabSync(),
   connect: (provider, apiKey, model) => PROVIDER_API[provider].connect(apiKey, model),
+  drawCover: async (geminiKey, prompt, signal) => (await import('./ai/gemini')).drawGeminiCover(geminiKey, prompt, { signal }),
 });

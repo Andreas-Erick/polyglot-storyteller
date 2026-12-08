@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { CoverImage } from '../types';
 import { asStoryError, parseReply, StoryError, type AiCaller, type AiRequest, type AiResult, type Effort } from './caller';
 
 /**
@@ -186,6 +187,64 @@ export function createGeminiCaller(apiKey: string, model: string, options: Gemin
       throw toGeminiError(error);
     }
   };
+}
+
+/* ------------------------------ cover pictures ------------------------------ */
+
+/** Draws the cover pictures: Gemini's fastest and cheapest image model. */
+export const COVER_MODEL = 'gemini-3.1-flash-lite-image';
+
+export interface GeminiImageReply {
+  promptFeedback?: { blockReason?: string };
+  candidates?: { finishReason?: string; content?: { parts?: { text?: string; thought?: boolean; inlineData?: { mimeType?: string; data?: string } }[] } }[];
+}
+
+const DECLINED = 'Gemini would not draw a cover for this story.';
+
+/** The finished picture in a reply. Pictures the model drew while thinking are drafts and are skipped. */
+export function readGeminiImage(reply: GeminiImageReply): CoverImage {
+  if (reply.promptFeedback?.blockReason) throw new StoryError('refusal', DECLINED);
+  const candidate = reply.candidates?.[0];
+  if (candidate?.finishReason && BLOCKED.has(candidate.finishReason)) throw new StoryError('refusal', DECLINED);
+  const pictures = (candidate?.content?.parts ?? []).filter((part) => !part.thought && part.inlineData?.data);
+  const last = pictures.at(-1)?.inlineData;
+  if (!last?.data) throw new StoryError('invalid', 'Gemini sent no picture. Try again later.');
+  const binary = atob(last.data);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return { mimeType: last.mimeType || 'image/png', bytes };
+}
+
+/** Draws one book cover (portrait, 2:3) from a description. */
+export async function drawGeminiCover(apiKey: string, prompt: string, options: GeminiOptions & { signal?: AbortSignal } = {}): Promise<CoverImage> {
+  const send = options.fetch ?? ((url, init) => fetch(url, init));
+  const sleep = options.sleep ?? defaultSleep;
+  try {
+    for (let attempt = 0; ; attempt++) {
+      const response = await send(`${API}/models/${COVER_MODEL}:generateContent`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '2:3' } },
+        }),
+        signal: options.signal,
+      });
+      if (response.ok) return readGeminiImage((await response.json()) as GeminiImageReply);
+      if (retryable(response.status) && attempt < RETRY_DELAYS_MS.length) {
+        await sleep(RETRY_DELAYS_MS[attempt], options.signal);
+        continue;
+      }
+      const failure = await readError(response);
+      // The text-model messages would point at the model setting, which does not choose the picture model.
+      if ((response.status === 403 || response.status === 404) && failure.reason !== 'API_KEY_INVALID') {
+        throw new StoryError('auth', `This Gemini key cannot use the picture model (${COVER_MODEL}).`);
+      }
+      throw httpError(response.status, failure);
+    }
+  } catch (error) {
+    throw toGeminiError(error);
+  }
 }
 
 /** Gemini models that are not text generators the app could use (images, speech, embeddings, live audio…). */

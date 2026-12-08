@@ -2,7 +2,7 @@ import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import { asStoryError, type AiCaller } from './ai/caller';
 import { keyOf, PROVIDERS, providerOf, starterTopics, topicLabel, type Provider } from './catalog';
 import { IN_PROGRESS, otherStoriesOnShelf } from './status';
-import type { Level, Settings, Shelf, Story, StoryLength, TopicSpec } from './types';
+import type { CoverImage, Level, Settings, Shelf, Story, StoryLength, TopicSpec } from './types';
 
 /**
  * The library: shelves, stories and settings, and the queue that makes stories.
@@ -12,6 +12,8 @@ import type { Level, Settings, Shelf, Story, StoryLength, TopicSpec } from './ty
  * - deleting a story cancels it, and a story deleted while it was being made never comes back;
  * - a story that was being made when the app closed is marked stopped on load, and resumes where it stopped;
  * - resuming uses the model selected now;
+ * - with pictures on, a story's cover is drawn once it has a title, one picture at a time, beside the story; a picture
+ *   that fails never stops the story;
  * - with the app open in several tabs, every change reaches the others, and a story another tab is still making is
  *   left to that tab (never marked stopped, never made twice).
  */
@@ -22,7 +24,11 @@ export interface LibraryStorage {
   saveShelf(shelf: Shelf): Promise<void>;
   removeShelf(id: string): Promise<void>;
   saveStory(story: Story): Promise<void>;
+  /** Also removes the story's cover picture. */
   removeStory(id: string): Promise<void>;
+  saveCover(storyId: string, image: CoverImage): Promise<void>;
+  loadCover(storyId: string): Promise<CoverImage | undefined>;
+  /** Also removes every cover picture. */
   clearLibrary(): Promise<void>;
   /** Returns the defaults when nothing is saved. */
   loadSettings(): Settings;
@@ -64,6 +70,8 @@ export interface LibraryDeps {
   storage: LibraryStorage;
   /** The model caller for a provider, key and model. The app loads that provider's code here, only once a story is actually made. */
   connect: (provider: Provider, apiKey: string, model: string) => Promise<AiCaller>;
+  /** Draws a cover picture with a Gemini key. Without it, covers never get pictures. */
+  drawCover?: (geminiKey: string, prompt: string, signal: AbortSignal) => Promise<CoverImage>;
   /** Stories made at the same time. Kept low to stay inside API rate limits. */
   concurrency?: number;
   sync?: TabSync;
@@ -84,7 +92,15 @@ export interface LibraryState {
   resumeStory: (storyId: string) => void;
   deleteStory: (storyId: string) => void;
   markRead: (storyId: string) => void;
+  /** Draws pictures for finished stories that have none (or whose picture failed), one at a time. */
+  drawMissingCovers: () => void;
+  loadCover: (storyId: string) => Promise<CoverImage | undefined>;
   eraseEverything: () => Promise<void>;
+}
+
+/** Finished stories that could get a picture: written, and without one that is drawn or being drawn. */
+export function storiesWithoutCover(stories: Record<string, Story>): Story[] {
+  return Object.values(stories).filter((s) => s.status === 'ready' && s.title && s.cover?.state !== 'ready' && s.cover?.state !== 'drawing');
 }
 
 export type Library = UseBoundStore<StoreApi<LibraryState>>;
@@ -96,26 +112,84 @@ function newId(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export function createLibrary({ storage, connect, concurrency = 2, sync = ALONE }: LibraryDeps): Library {
+export function createLibrary({ storage, connect, drawCover, concurrency = 2, sync = ALONE }: LibraryDeps): Library {
   // The story queue belongs to this library, not to the module, so each library (and each test) has its own.
   const queue: string[] = [];
   const controllers = new Map<string, AbortController>();
   let running = 0;
+  // Cover pictures have their own queue, drawn one at a time.
+  const coverQueue: string[] = [];
+  const coverControllers = new Map<string, AbortController>();
+  let drawing = false;
 
   return create<LibraryState>((set, get) => {
-    const putStory = (story: Story) => {
+    const putStory = (update: Story) => {
+      const current = get().stories[update.id];
       // A story deleted while it was being made must not come back.
-      if (!get().stories[story.id]) return;
+      if (!current) return;
+      // The pipeline knows nothing of the cover, which is drawn beside it: keep the library's.
+      const story = update.cover === undefined && current.cover ? { ...update, cover: current.cover } : update;
       set((state) => ({ stories: { ...state.stories, [story.id]: story } }));
       void storage.saveStory(story);
       sync.publish({ type: 'story', story });
     };
 
+    const picturesOn = () => {
+      const { coverStyle, geminiKey } = get().settings;
+      return Boolean(drawCover) && coverStyle === 'image' && geminiKey !== '';
+    };
+
+    const drawOne = async (storyId: string) => {
+      const { settings, stories, shelves } = get();
+      const story = stories[storyId];
+      const shelf = shelves.find((s) => s.id === story?.shelfId);
+      if (!drawCover || !story || !shelf || !story.title || story.cover?.state === 'ready' || !picturesOn()) return;
+      const controller = new AbortController();
+      coverControllers.set(storyId, controller);
+      putStory({ ...story, cover: { state: 'drawing' } });
+      const finish = (cover: Story['cover']) => {
+        const latest = get().stories[storyId];
+        if (latest) putStory({ ...latest, cover });
+      };
+      try {
+        const { coverPrompt } = await import('./ai/prompts');
+        const image = await drawCover(settings.geminiKey, coverPrompt(story, shelf), controller.signal);
+        if (controller.signal.aborted || !get().stories[storyId]) return;
+        await storage.saveCover(storyId, image);
+        finish({ state: 'ready' });
+      } catch (error) {
+        const failure = asStoryError(error);
+        if (failure.kind === 'aborted' || controller.signal.aborted) return;
+        finish({ state: 'failed', error: failure.message });
+      } finally {
+        coverControllers.delete(storyId);
+      }
+    };
+
+    const pumpCovers = async () => {
+      if (drawing) return;
+      drawing = true;
+      try {
+        while (coverQueue.length > 0) await drawOne(coverQueue.shift()!);
+      } finally {
+        drawing = false;
+      }
+    };
+
+    const requestCover = (storyId: string) => {
+      if (coverQueue.includes(storyId) || coverControllers.has(storyId)) return;
+      coverQueue.push(storyId);
+      void pumpCovers();
+    };
+
     /** Removes a story from this tab: cancels it if it is being made here, and drops it from the queue. */
     const forgetStory = (storyId: string) => {
       controllers.get(storyId)?.abort();
+      coverControllers.get(storyId)?.abort();
       const index = queue.indexOf(storyId);
       if (index >= 0) queue.splice(index, 1);
+      const coverIndex = coverQueue.indexOf(storyId);
+      if (coverIndex >= 0) coverQueue.splice(coverIndex, 1);
       set((state) => {
         const stories = { ...state.stories };
         delete stories[storyId];
@@ -158,7 +232,11 @@ export function createLibrary({ storage, connect, concurrency = 2, sync = ALONE 
             shelf,
             existing: otherStoriesOnShelf(stories, story),
             ai: await connect(provider, apiKey, story.model),
-            onUpdate: putStory,
+            onUpdate: (update) => {
+              putStory(update);
+              // Once the story has a title there is something to draw. Only once: a failed picture waits for Settings.
+              if (update.title && !get().stories[update.id]?.cover && picturesOn()) requestCover(update.id);
+            },
             signal: controller.signal,
           });
         });
@@ -203,8 +281,9 @@ export function createLibrary({ storage, connect, concurrency = 2, sync = ALONE 
           set({ settings: message.settings });
           break;
         case 'erased':
-          for (const controller of controllers.values()) controller.abort();
+          for (const controller of [...controllers.values(), ...coverControllers.values()]) controller.abort();
           queue.length = 0;
+          coverQueue.length = 0;
           set({ shelves: [], stories: {}, settings: storage.loadSettings() });
           break;
       }
@@ -231,6 +310,11 @@ export function createLibrary({ storage, connect, concurrency = 2, sync = ALONE 
           if (IN_PROGRESS.has(story.status) && !elsewhere.has(story.id)) {
             // The app was closed while this story was being made.
             story = { ...story, status: 'failed', progress: undefined, error: 'Stopped before it was finished. Resume to continue where it left off.' };
+            void storage.saveStory(story);
+          }
+          if (story.cover?.state === 'drawing' && !elsewhere.has(story.id)) {
+            // The app was closed while its picture was being drawn; Settings offers to draw it again.
+            story = { ...story, cover: undefined };
             void storage.saveStory(story);
           }
           stories[story.id] = story;
@@ -317,9 +401,17 @@ export function createLibrary({ storage, connect, concurrency = 2, sync = ALONE 
         putStory({ ...story, readAt: Date.now() });
       },
 
+      drawMissingCovers: () => {
+        if (!picturesOn()) return;
+        for (const story of storiesWithoutCover(get().stories)) requestCover(story.id);
+      },
+
+      loadCover: (storyId) => storage.loadCover(storyId),
+
       eraseEverything: async () => {
-        for (const controller of controllers.values()) controller.abort();
+        for (const controller of [...controllers.values(), ...coverControllers.values()]) controller.abort();
         queue.length = 0;
+        coverQueue.length = 0;
         // Empty the library in memory first: a reply still in flight then finds no story to save,
         // so nothing can be written back while storage is being cleared.
         set({ shelves: [], stories: {} });
