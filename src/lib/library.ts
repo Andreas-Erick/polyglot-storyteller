@@ -1,0 +1,333 @@
+import { create, type StoreApi, type UseBoundStore } from 'zustand';
+import { asStoryError, type AiCaller } from './ai/caller';
+import { keyOf, PROVIDERS, providerOf, starterTopics, topicLabel, type Provider } from './catalog';
+import { IN_PROGRESS, otherStoriesOnShelf } from './status';
+import type { Level, Settings, Shelf, Story, StoryLength, TopicSpec } from './types';
+
+/**
+ * The library: shelves, stories and settings, and the queue that makes stories.
+ *
+ * Rules kept here, so no screen has to know them:
+ * - at most `concurrency` stories are made at once; the rest wait in order;
+ * - deleting a story cancels it, and a story deleted while it was being made never comes back;
+ * - a story that was being made when the app closed is marked stopped on load, and resumes where it stopped;
+ * - resuming uses the model selected now;
+ * - with the app open in several tabs, every change reaches the others, and a story another tab is still making is
+ *   left to that tab (never marked stopped, never made twice).
+ */
+
+/** Where the library and the settings are kept. The app uses IndexedDB and localStorage (db.ts); tests use memory. */
+export interface LibraryStorage {
+  loadLibrary(): Promise<{ shelves: Shelf[]; stories: Story[] }>;
+  saveShelf(shelf: Shelf): Promise<void>;
+  removeShelf(id: string): Promise<void>;
+  saveStory(story: Story): Promise<void>;
+  removeStory(id: string): Promise<void>;
+  clearLibrary(): Promise<void>;
+  /** Returns the defaults when nothing is saved. */
+  loadSettings(): Settings;
+  saveSettings(settings: Settings): void;
+  clearSettings(): void;
+}
+
+/** A change one tab tells the others about. */
+export type SyncMessage =
+  | { type: 'story'; story: Story }
+  | { type: 'story-deleted'; id: string }
+  | { type: 'shelf'; shelf: Shelf }
+  | { type: 'shelf-deleted'; id: string }
+  | { type: 'settings'; settings: Settings }
+  | { type: 'erased' };
+
+/**
+ * How tabs of the app on one device keep in step. The app uses BroadcastChannel and the Web Locks API (tabs.ts);
+ * tests use an in-memory bus. Without it (the default) the library behaves as the only tab.
+ */
+export interface TabSync {
+  /** Tells every other tab. */
+  publish(message: SyncMessage): void;
+  subscribe(listener: (message: SyncMessage) => void): void;
+  /** Runs the task while holding a lock on the story that other tabs can see. */
+  making<T>(storyId: string, task: () => Promise<T>): Promise<T>;
+  /** Stories that another tab is making right now. */
+  beingMadeElsewhere(): Promise<Set<string>>;
+}
+
+const ALONE: TabSync = {
+  publish: () => {},
+  subscribe: () => {},
+  making: (_id, task) => task(),
+  beingMadeElsewhere: async () => new Set(),
+};
+
+export interface LibraryDeps {
+  storage: LibraryStorage;
+  /** The model caller for a provider, key and model. The app loads that provider's code here, only once a story is actually made. */
+  connect: (provider: Provider, apiKey: string, model: string) => Promise<AiCaller>;
+  /** Stories made at the same time. Kept low to stay inside API rate limits. */
+  concurrency?: number;
+  sync?: TabSync;
+}
+
+export interface LibraryState {
+  ready: boolean;
+  settings: Settings;
+  shelves: Shelf[];
+  stories: Record<string, Story>;
+
+  init: () => Promise<void>;
+  updateSettings: (patch: Partial<Settings>) => void;
+  createShelf: (targetLang: string, nativeLang: string, level: Level) => Shelf;
+  setShelfLevel: (shelfId: string, level: Level) => void;
+  deleteShelf: (shelfId: string) => void;
+  requestStory: (shelfId: string, options: { level: Level; length: StoryLength; topic: TopicSpec }) => string | null;
+  resumeStory: (storyId: string) => void;
+  deleteStory: (storyId: string) => void;
+  markRead: (storyId: string) => void;
+  eraseEverything: () => Promise<void>;
+}
+
+export type Library = UseBoundStore<StoreApi<LibraryState>>;
+
+function newId(): string {
+  // randomUUID only exists on https and localhost; the app may also be opened over plain http on a home network.
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function createLibrary({ storage, connect, concurrency = 2, sync = ALONE }: LibraryDeps): Library {
+  // The story queue belongs to this library, not to the module, so each library (and each test) has its own.
+  const queue: string[] = [];
+  const controllers = new Map<string, AbortController>();
+  let running = 0;
+
+  return create<LibraryState>((set, get) => {
+    const putStory = (story: Story) => {
+      // A story deleted while it was being made must not come back.
+      if (!get().stories[story.id]) return;
+      set((state) => ({ stories: { ...state.stories, [story.id]: story } }));
+      void storage.saveStory(story);
+      sync.publish({ type: 'story', story });
+    };
+
+    /** Removes a story from this tab: cancels it if it is being made here, and drops it from the queue. */
+    const forgetStory = (storyId: string) => {
+      controllers.get(storyId)?.abort();
+      const index = queue.indexOf(storyId);
+      if (index >= 0) queue.splice(index, 1);
+      set((state) => {
+        const stories = { ...state.stories };
+        delete stories[storyId];
+        return { stories };
+      });
+    };
+
+    const pump = () => {
+      while (running < concurrency && queue.length > 0) {
+        const id = queue.shift()!;
+        const story = get().stories[id];
+        if (!story) continue;
+        running++;
+        void make(story).finally(() => {
+          running--;
+          controllers.delete(id);
+          pump();
+        });
+      }
+    };
+
+    const make = async (story: Story) => {
+      const { settings, shelves, stories } = get();
+      const shelf = shelves.find((s) => s.id === story.shelfId);
+      if (!shelf) return;
+      const provider = providerOf(story.model);
+      const apiKey = keyOf(settings, provider);
+      if (!apiKey) {
+        putStory({ ...story, status: 'failed', error: `Add your ${PROVIDERS[provider].name} API key in Settings, then resume.` });
+        return;
+      }
+      const controller = new AbortController();
+      controllers.set(story.id, controller);
+      try {
+        // Other tabs see the lock, so they leave this story alone while it is being made here.
+        await sync.making(story.id, async () => {
+          // Loaded on demand so the pipeline and the provider's code stay out of the first page load.
+          const { runPipeline } = await import('./ai/pipeline');
+          await runPipeline(story, {
+            shelf,
+            existing: otherStoriesOnShelf(stories, story),
+            ai: await connect(provider, apiKey, story.model),
+            onUpdate: putStory,
+            signal: controller.signal,
+          });
+        });
+      } catch (error) {
+        const failure = asStoryError(error);
+        if (failure.kind === 'aborted') return;
+        // Keep whatever stages were finished; resuming continues from there.
+        const latest = get().stories[story.id];
+        if (latest) putStory({ ...latest, status: 'failed', progress: undefined, error: failure.message });
+      }
+    };
+
+    const enqueue = (story: Story) => {
+      set((state) => ({ stories: { ...state.stories, [story.id]: story } }));
+      void storage.saveStory(story);
+      sync.publish({ type: 'story', story });
+      queue.push(story.id);
+      pump();
+    };
+
+    // What the other tabs change, this tab shows. Their changes are already saved, so nothing is saved again here.
+    sync.subscribe((message) => {
+      switch (message.type) {
+        case 'story':
+          // This tab's own copy is the true one for a story it is making.
+          if (!controllers.has(message.story.id)) set((state) => ({ stories: { ...state.stories, [message.story.id]: message.story } }));
+          break;
+        case 'story-deleted':
+          forgetStory(message.id);
+          break;
+        case 'shelf':
+          set((state) => ({
+            shelves: state.shelves.some((s) => s.id === message.shelf.id)
+              ? state.shelves.map((s) => (s.id === message.shelf.id ? message.shelf : s))
+              : [...state.shelves, message.shelf],
+          }));
+          break;
+        case 'shelf-deleted':
+          set((state) => ({ shelves: state.shelves.filter((s) => s.id !== message.id) }));
+          break;
+        case 'settings':
+          set({ settings: message.settings });
+          break;
+        case 'erased':
+          for (const controller of controllers.values()) controller.abort();
+          queue.length = 0;
+          set({ shelves: [], stories: {}, settings: storage.loadSettings() });
+          break;
+      }
+    });
+
+    return {
+      ready: false,
+      settings: storage.loadSettings(),
+      shelves: [],
+      stories: {},
+
+      init: async () => {
+        let shelves: Shelf[] = [];
+        let list: Story[] = [];
+        try {
+          ({ shelves, stories: list } = await storage.loadLibrary());
+        } catch {
+          // IndexedDB can be blocked (private mode). The app runs with an empty library.
+        }
+        const elsewhere = await sync.beingMadeElsewhere();
+        const stories: Record<string, Story> = {};
+        for (const loaded of list) {
+          let story = loaded;
+          if (IN_PROGRESS.has(story.status) && !elsewhere.has(story.id)) {
+            // The app was closed while this story was being made.
+            story = { ...story, status: 'failed', progress: undefined, error: 'Stopped before it was finished. Resume to continue where it left off.' };
+            void storage.saveStory(story);
+          }
+          stories[story.id] = story;
+        }
+        set({ shelves: [...shelves].sort((a, b) => a.createdAt - b.createdAt), stories, ready: true });
+        // Ask the browser not to evict the library when storage runs low.
+        if (typeof navigator !== 'undefined') void navigator.storage?.persist?.().catch(() => undefined);
+      },
+
+      updateSettings: (patch) => {
+        const settings = { ...get().settings, ...patch };
+        set({ settings });
+        storage.saveSettings(settings);
+        // Otherwise another tab would later save its older copy over this change.
+        sync.publish({ type: 'settings', settings });
+      },
+
+      createShelf: (targetLang, nativeLang, level) => {
+        const shelf: Shelf = { id: newId(), targetLang, nativeLang, level, createdAt: Date.now() };
+        set((state) => ({ shelves: [...state.shelves, shelf] }));
+        void storage.saveShelf(shelf);
+        sync.publish({ type: 'shelf', shelf });
+        for (const topic of starterTopics(level, get().settings.interests)) {
+          get().requestStory(shelf.id, { level, length: 'short', topic });
+        }
+        return shelf;
+      },
+
+      setShelfLevel: (shelfId, level) => {
+        const shelf = get().shelves.find((s) => s.id === shelfId);
+        if (!shelf) return;
+        const updated = { ...shelf, level };
+        set((state) => ({ shelves: state.shelves.map((s) => (s.id === shelfId ? updated : s)) }));
+        void storage.saveShelf(updated);
+        sync.publish({ type: 'shelf', shelf: updated });
+      },
+
+      deleteShelf: (shelfId) => {
+        for (const story of Object.values(get().stories)) {
+          if (story.shelfId === shelfId) get().deleteStory(story.id);
+        }
+        set((state) => ({ shelves: state.shelves.filter((s) => s.id !== shelfId) }));
+        void storage.removeShelf(shelfId);
+        sync.publish({ type: 'shelf-deleted', id: shelfId });
+      },
+
+      requestStory: (shelfId, { level, length, topic }) => {
+        if (!get().shelves.some((s) => s.id === shelfId)) return null;
+        const story: Story = {
+          id: newId(),
+          shelfId,
+          level,
+          length,
+          topic,
+          topicLabel: topicLabel(topic),
+          title: '',
+          summary: '',
+          sentences: [],
+          status: 'queued',
+          usage: { input: 0, output: 0 },
+          model: get().settings.model,
+          createdAt: Date.now(),
+        };
+        enqueue(story);
+        return story.id;
+      },
+
+      resumeStory: (storyId) => {
+        const story = get().stories[storyId];
+        if (!story || story.status !== 'failed') return;
+        // Use the model that is selected now: the usual reason to resume is a fixed key or model.
+        enqueue({ ...story, status: 'queued', error: undefined, model: get().settings.model });
+      },
+
+      deleteStory: (storyId) => {
+        forgetStory(storyId);
+        void storage.removeStory(storyId);
+        sync.publish({ type: 'story-deleted', id: storyId });
+      },
+
+      markRead: (storyId) => {
+        const story = get().stories[storyId];
+        if (!story || story.readAt) return;
+        putStory({ ...story, readAt: Date.now() });
+      },
+
+      eraseEverything: async () => {
+        for (const controller of controllers.values()) controller.abort();
+        queue.length = 0;
+        // Empty the library in memory first: a reply still in flight then finds no story to save,
+        // so nothing can be written back while storage is being cleared.
+        set({ shelves: [], stories: {} });
+        await storage.clearLibrary();
+        storage.clearSettings();
+        set({ settings: storage.loadSettings() });
+        sync.publish({ type: 'erased' });
+      },
+    };
+  });
+}

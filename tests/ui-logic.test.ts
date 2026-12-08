@@ -1,0 +1,91 @@
+import { describe, expect, it } from 'vitest';
+import { closeTopOverlay, openOverlay } from '../src/lib/overlays';
+import { beingMade, isUnread, nextToRead, overallProgress, shelfSummary, stageText } from '../src/lib/status';
+import type { Story } from '../src/lib/types';
+import { placeCard } from '../src/screens/reader/placeCard';
+
+function story(over: Partial<Story>): Story {
+  return {
+    id: 'x', shelfId: 'a', level: 'A1', length: 'short', topic: { kind: 'surprise' }, topicLabel: 'Surprise',
+    title: 'T', summary: '', sentences: [], status: 'ready', usage: { input: 0, output: 0 }, model: 'm', createdAt: 0,
+    ...over,
+  };
+}
+
+describe('placeCard', () => {
+  const page = { left: 100, top: 50, bottom: 2000, width: 600 };
+  const card = { width: 200, height: 80 };
+
+  it('centres the card above the word', () => {
+    const anchor = { left: 390, top: 400, bottom: 420, width: 20 };
+    expect(placeCard({ anchor, page, card, barBottom: 60 })).toEqual({ left: 200, top: 400 - 50 - 80 - 8 });
+  });
+
+  it('keeps the card inside the page at both edges', () => {
+    const atLeft = { left: 102, top: 400, bottom: 420, width: 10 };
+    const atRight = { left: 690, top: 400, bottom: 420, width: 10 };
+    expect(placeCard({ anchor: atLeft, page, card, barBottom: 60 }).left).toBe(8);
+    expect(placeCard({ anchor: atRight, page, card, barBottom: 60 }).left).toBe(600 - 200 - 8);
+  });
+
+  it('opens below the word when the sticky bar leaves too little room above it', () => {
+    const anchor = { left: 390, top: 140, bottom: 160, width: 20 };
+    expect(placeCard({ anchor, page, card, barBottom: 0 }).top).toBe(140 - 50 - 80 - 8);
+    expect(placeCard({ anchor, page, card, barBottom: 80 }).top).toBe(160 - 50 + 8);
+  });
+});
+
+describe('overlays', () => {
+  it('closes the overlay opened last, then the one beneath it', () => {
+    const closed: string[] = [];
+    const offSheet = openOverlay(() => closed.push('sheet'));
+    const offCard = openOverlay(() => closed.push('card'));
+    expect(closeTopOverlay()).toBe(true);
+    offCard();
+    expect(closeTopOverlay()).toBe(true);
+    offSheet();
+    expect(closed).toEqual(['card', 'sheet']);
+    expect(closeTopOverlay()).toBe(false);
+  });
+
+  it('forgets an overlay that unmounted without being on top', () => {
+    const closed: string[] = [];
+    const offA = openOverlay(() => closed.push('a'));
+    const offB = openOverlay(() => closed.push('b'));
+    offA();
+    closeTopOverlay();
+    offB();
+    expect(closed).toEqual(['b']);
+    expect(closeTopOverlay()).toBe(false);
+  });
+});
+
+describe('story status', () => {
+  it('shows progress through the four stages and never looks stuck', () => {
+    expect(overallProgress(story({ status: 'queued' }))).toBeCloseTo(0.03);
+    expect(overallProgress(story({ status: 'writing' }))).toBeCloseTo(0.35 / 4);
+    expect(overallProgress(story({ status: 'glossing', progress: 0 }))).toBeCloseTo(2.08 / 4);
+    expect(overallProgress(story({ status: 'checking', progress: 1 }))).toBe(1);
+    expect(overallProgress(story({ status: 'ready' }))).toBe(1);
+  });
+
+  it('adds a percentage only to the stages that report one', () => {
+    expect(stageText(story({ status: 'glossing', progress: 0.42 }))).toBe('Translating every word, 42%');
+    expect(stageText(story({ status: 'proofreading', progress: 0.42 }))).toBe('Proofreading');
+  });
+
+  it('summarises a shelf and finds the next story to read', () => {
+    const stories = {
+      a: story({ id: 'a', createdAt: 1, readAt: 5 }),
+      b: story({ id: 'b', createdAt: 2 }),
+      c: story({ id: 'c', createdAt: 3, status: 'writing' }),
+      d: story({ id: 'd', createdAt: 4, shelfId: 'other' }),
+    };
+    const summary = shelfSummary(stories, 'a');
+    expect(summary.stories.map((s) => s.id)).toEqual(['c', 'b', 'a']);
+    expect(summary).toMatchObject({ unread: 1, read: 1 });
+    expect(nextToRead(stories)?.id).toBe('d');
+    expect(beingMade(stories).map((s) => s.id)).toEqual(['c']);
+    expect(isUnread(stories.a)).toBe(false);
+  });
+});

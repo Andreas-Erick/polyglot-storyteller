@@ -1,0 +1,128 @@
+export const LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] as const;
+export type Level = (typeof LEVELS)[number];
+
+export const LENGTHS = ['short', 'normal', 'long', 'very_long'] as const;
+export type StoryLength = (typeof LENGTHS)[number];
+
+export type TopicSpec =
+  | { kind: 'preset'; id: string }
+  | { kind: 'interest'; text: string }
+  | { kind: 'custom'; text: string }
+  | { kind: 'surprise' };
+
+export interface Shelf {
+  id: string;
+  /** Language being learned (code from languages.ts). */
+  targetLang: string;
+  /** Language the translations are written in. */
+  nativeLang: string;
+  level: Level;
+  createdAt: number;
+}
+
+/** What the reader sees when they tap a word. */
+export interface WordGloss {
+  /** Meaning of the word in this sentence, in the reader's language. */
+  gloss: string;
+  /** Dictionary form in the language being learned. */
+  lemma: string;
+  /** Short grammar note in the reader's language. May be empty. */
+  note: string;
+  /** "expression = meaning" when the word is part of a fixed expression. May be empty. */
+  phrase: string;
+  /** Set when the writer or the checker could not fully verify this entry. */
+  unsure?: string;
+}
+
+export interface Token {
+  /** Exact text as printed. */
+  t: string;
+  /** True for words (tappable), false for spaces and punctuation. */
+  w: boolean;
+  gloss?: WordGloss;
+}
+
+export interface Sentence {
+  /** Paragraph index. The title is stored as sentence 0 with p = -1. */
+  p: number;
+  text: string;
+  translation?: string;
+  /** Present once the sentence has been glossed. */
+  tokens?: Token[];
+  /** True once the glosses were checked by the second pass. */
+  checked?: boolean;
+  /** Reason shown to the reader when a checker could not verify this sentence. */
+  flag?: string;
+}
+
+export type StoryStatus =
+  | 'queued'
+  | 'writing'
+  | 'proofreading'
+  | 'glossing'
+  | 'checking'
+  | 'ready'
+  | 'failed';
+
+export interface ReviewIssue {
+  n: number;
+  category: string;
+  before: string;
+  after: string;
+  explanation: string;
+  round: number;
+}
+
+export interface ReviewReport {
+  rounds: number;
+  issues: ReviewIssue[];
+  levelFit: 'fits' | 'slightly_hard' | 'too_hard' | 'too_easy';
+  confidence: 'high' | 'medium' | 'low';
+}
+
+export interface GlossReport {
+  corrections: number;
+  unsure: number;
+  missing: number;
+}
+
+export interface Usage {
+  input: number;
+  output: number;
+}
+
+export interface Story {
+  id: string;
+  shelfId: string;
+  level: Level;
+  length: StoryLength;
+  topic: TopicSpec;
+  /** Human-readable topic label for lists. */
+  topicLabel: string;
+  title: string;
+  /** One-line teaser in the reader's language. */
+  summary: string;
+  sentences: Sentence[];
+  status: StoryStatus;
+  /** 0..1 progress within the current stage, when known. */
+  progress?: number;
+  error?: string;
+  review?: ReviewReport;
+  glossReport?: GlossReport;
+  usage: Usage;
+  model: string;
+  createdAt: number;
+  readAt?: number;
+}
+
+export interface Settings {
+  /** Claude API key. */
+  apiKey: string;
+  /** Gemini API key. */
+  geminiKey: string;
+  model: string;
+  interests: string[];
+  onboarded: boolean;
+  /** Reader text size multiplier. */
+  textScale: number;
+}

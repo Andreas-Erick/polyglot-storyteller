@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 88"><defs><linearGradient id="bt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d2d8ff"/><stop offset="1" stop-color="#b4bcf5"/></linearGradient>
+<linearGradient id="bs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.2"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.03"/></linearGradient>
+<filter id="bd" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000000" flood-opacity="0.32"/></filter></defs>
+<rect x="4" y="8" width="72" height="72" rx="16" fill="url(#bt)"/><rect x="4.5" y="8.5" width="71" height="71" rx="16" fill="none" stroke="#ffffff" stroke-opacity="0.16"/><g transform="translate(4 8) scale(0.0703125)"><g transform="translate(0 -12)"><path d="M496 344 C416 296 312 288 208 312 V728 C312 704 416 712 496 760 Z" fill="#111116"/>
+<path d="M528 344 C608 296 712 288 816 312 V728 C712 704 608 712 528 760 Z" fill="#111116"/>
+<rect x="272" y="448" width="160" height="32" rx="16" fill="#ffffff" fill-opacity="0.28"/>
+<rect x="272" y="528" width="128" height="32" rx="16" fill="#ffffff" fill-opacity="0.28"/>
+<rect x="592" y="448" width="160" height="32" rx="16" fill="#ffffff" fill-opacity="0.28"/>
+<rect x="576" y="512" width="160" height="64" rx="18" fill="#ffe45c"/></g></g>
+<text x="96" y="56" fill="#f0f6fc" font-family="'Bricolage Grotesque','Segoe UI',system-ui,sans-serif" font-size="32" font-weight="700" letter-spacing="-0.5">Polyglot Storyteller</text></svg>

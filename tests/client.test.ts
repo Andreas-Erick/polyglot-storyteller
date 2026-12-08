@@ -1,0 +1,103 @@
+import Anthropic from '@anthropic-ai/sdk';
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import { createAiCaller, readReply, toStoryError, type MessagesClient, type RawReply } from '../src/lib/ai/client';
+
+const Schema = z.object({ word: z.string() });
+
+function reply(over: Partial<RawReply> = {}): RawReply {
+  return {
+    stop_reason: 'end_turn',
+    content: [{ type: 'text', text: '{"word":"hestur"}' }],
+    usage: { input_tokens: 100, output_tokens: 20 },
+    ...over,
+  };
+}
+
+const status = (code: number) => Anthropic.APIError.generate(code, undefined, 'boom', new Headers());
+
+describe('readReply', () => {
+  it('parses the JSON text against the schema', () => {
+    expect(readReply(reply(), Schema).data).toEqual({ word: 'hestur' });
+  });
+
+  it('counts cached input tokens as input, so the cost shown is not too low', () => {
+    const usage = { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 900, cache_creation_input_tokens: 50 };
+    expect(readReply(reply({ usage }), Schema).usage).toEqual({ input: 1050, output: 20 });
+  });
+
+  it('joins text blocks and ignores thinking blocks', () => {
+    const content = [{ type: 'thinking' }, { type: 'text', text: '{"word":' }, { type: 'text', text: '"kaffi"}' }];
+    expect(readReply(reply({ content }), Schema).data).toEqual({ word: 'kaffi' });
+  });
+
+  it.each([
+    ['a refusal', reply({ stop_reason: 'refusal' }), 'refusal'],
+    ['a cut-off reply, even when its text happens to parse', reply({ stop_reason: 'max_tokens' }), 'truncated'],
+    ['text that is not JSON', reply({ content: [{ type: 'text', text: 'Sure! Here' }] }), 'invalid'],
+    ['JSON of the wrong shape', reply({ content: [{ type: 'text', text: '{"other":1}' }] }), 'invalid'],
+  ])('turns %s into a story error', (_name, raw, kind) => {
+    expect(() => readReply(raw, Schema)).toThrow(expect.objectContaining({ kind }));
+  });
+});
+
+describe('toStoryError', () => {
+  it.each([
+    [new Anthropic.APIUserAbortError(), 'aborted'],
+    [Object.assign(new Error('x'), { name: 'AbortError' }), 'aborted'],
+    [status(401), 'auth'],
+    [status(403), 'auth'],
+    [status(429), 'rate'],
+    [new Anthropic.APIConnectionError({ message: 'offline' }), 'network'],
+    [status(500), 'api'],
+    [new Error('anything else'), 'api'],
+  ])('classifies %o as %s', (error, kind) => {
+    expect(toStoryError(error).kind).toBe(kind);
+  });
+
+  it('includes the HTTP status in the message for other API errors', () => {
+    expect(toStoryError(status(529)).message).toContain('(529)');
+  });
+});
+
+/** A stand-in for the SDK client at the HTTP boundary: each stream call answers with the next scripted outcome. */
+function scriptedClient(beta: (RawReply | Error)[], plain: (RawReply | Error)[]) {
+  const calls = { beta: 0, plain: 0 };
+  const stream = (queue: (RawReply | Error)[], key: keyof typeof calls) => () => {
+    calls[key]++;
+    const next = queue.shift();
+    if (!next) throw new Error(`unexpected ${key} call`);
+    return { finalMessage: async () => (next instanceof Error ? Promise.reject(next) : next) };
+  };
+  const client = {
+    beta: { messages: { stream: stream(beta, 'beta') } },
+    messages: { stream: stream(plain, 'plain') },
+  } as unknown as MessagesClient;
+  return { client, calls };
+}
+
+const request = { system: 's', user: 'u', schema: Schema, effort: 'low' as const };
+
+describe('createAiCaller', () => {
+  it('uses the refusal-fallback request when the API accepts it', async () => {
+    const { client, calls } = scriptedClient([reply(), reply()], []);
+    const ai = createAiCaller('key', 'model', client);
+    await ai(request);
+    await ai(request);
+    expect(calls).toEqual({ beta: 2, plain: 0 });
+  });
+
+  it('retries without the fallback when the API rejects it, and stops offering it afterwards', async () => {
+    const { client, calls } = scriptedClient([status(400)], [reply(), reply()]);
+    const ai = createAiCaller('key', 'model', client);
+    expect((await ai(request)).data).toEqual({ word: 'hestur' });
+    await ai(request);
+    expect(calls).toEqual({ beta: 1, plain: 2 });
+  });
+
+  it('reports other failures as story errors without retrying', async () => {
+    const { client, calls } = scriptedClient([status(401)], []);
+    await expect(createAiCaller('key', 'model', client)(request)).rejects.toMatchObject({ kind: 'auth' });
+    expect(calls).toEqual({ beta: 1, plain: 0 });
+  });
+});
