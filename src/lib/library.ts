@@ -1,6 +1,7 @@
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
-import { asStoryError, type AiCaller } from './ai/caller';
+import { asStoryError, type AiCaller, type StoryError } from './ai/caller';
 import { keyOf, PROVIDERS, providerOf, starterTopics, topicLabel, type Provider } from './catalog';
+import { clearLog, log, serializeError, type LogFields } from './log';
 import { IN_PROGRESS, otherStoriesOnShelf } from './status';
 import type { CoverImage, Level, Settings, Shelf, Story, StoryLength, TopicSpec } from './types';
 
@@ -105,6 +106,14 @@ export function storiesWithoutCover(stories: Record<string, Story>): Story[] {
 
 export type Library = UseBoundStore<StoreApi<LibraryState>>;
 
+/** Failures that come from the reader's setup or the provider's limits, not from a bug: logged as warnings. */
+const EXPECTED_FAILURES = new Set<StoryError['kind']>(['auth', 'rate', 'network', 'refusal', 'setup']);
+
+function logFailure(event: string, failure: StoryError, fields: LogFields): void {
+  if (EXPECTED_FAILURES.has(failure.kind)) log.warn(event, { ...fields, err: serializeError(failure) });
+  else log.error(event, failure, fields);
+}
+
 function newId(): string {
   // randomUUID only exists on https and localhost; the app may also be opened over plain http on a home network.
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
@@ -123,6 +132,11 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
   let drawing = false;
 
   return create<LibraryState>((set, get) => {
+    /** Runs a storage write without waiting for it. A write that fails is logged: the change then lives in memory only. */
+    const persist = (op: string, id: string, write: Promise<void>) => {
+      void write.catch((error: unknown) => log.error('storage.write_failed', error, { op, id }));
+    };
+
     const putStory = (update: Story) => {
       const current = get().stories[update.id];
       // A story deleted while it was being made must not come back.
@@ -130,7 +144,7 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
       // The pipeline knows nothing of the cover, which is drawn beside it: keep the library's.
       const story = update.cover === undefined && current.cover ? { ...update, cover: current.cover } : update;
       set((state) => ({ stories: { ...state.stories, [story.id]: story } }));
-      void storage.saveStory(story);
+      persist('saveStory', story.id, storage.saveStory(story));
       sync.publish({ type: 'story', story });
     };
 
@@ -160,6 +174,7 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
       } catch (error) {
         const failure = asStoryError(error);
         if (failure.kind === 'aborted' || controller.signal.aborted) return;
+        logFailure('cover.failed', failure, { storyId });
         finish({ state: 'failed', error: failure.message });
       } finally {
         coverControllers.delete(storyId);
@@ -218,11 +233,13 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
       const provider = providerOf(story.model);
       const apiKey = keyOf(settings, provider);
       if (!apiKey) {
+        log.warn('story.failed', { storyId: story.id, model: story.model, reason: 'no_api_key' });
         putStory({ ...story, status: 'failed', error: `Add your ${PROVIDERS[provider].name} API key in Settings, then resume.` });
         return;
       }
       const controller = new AbortController();
       controllers.set(story.id, controller);
+      const started = Date.now();
       try {
         // Other tabs see the lock, so they leave this story alone while it is being made here.
         await sync.making(story.id, async () => {
@@ -240,18 +257,41 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
             signal: controller.signal,
           });
         });
+        const done = get().stories[story.id];
+        if (done) {
+          // One line per finished story, with what it cost and how the checks went.
+          log.info('story.finished', {
+            storyId: story.id,
+            model: story.model,
+            level: story.level,
+            durationMs: Date.now() - started,
+            sentences: done.sentences.length,
+            inputTokens: done.usage.input,
+            outputTokens: done.usage.output,
+            proofRounds: done.review?.rounds,
+            proofFixes: done.review?.issues.length,
+            confidence: done.review?.confidence,
+            glossFixes: done.glossReport?.corrections,
+          });
+        }
       } catch (error) {
         const failure = asStoryError(error);
         if (failure.kind === 'aborted') return;
         // Keep whatever stages were finished; resuming continues from there.
         const latest = get().stories[story.id];
+        logFailure('story.failed', failure, {
+          storyId: story.id,
+          model: story.model,
+          stage: latest?.status,
+          durationMs: Date.now() - started,
+        });
         if (latest) putStory({ ...latest, status: 'failed', progress: undefined, error: failure.message });
       }
     };
 
     const enqueue = (story: Story) => {
       set((state) => ({ stories: { ...state.stories, [story.id]: story } }));
-      void storage.saveStory(story);
+      persist('saveStory', story.id, storage.saveStory(story));
       sync.publish({ type: 'story', story });
       queue.push(story.id);
       pump();
@@ -300,8 +340,9 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
         let list: Story[] = [];
         try {
           ({ shelves, stories: list } = await storage.loadLibrary());
-        } catch {
-          // IndexedDB can be blocked (private mode). The app runs with an empty library.
+        } catch (error) {
+          // IndexedDB can be blocked (private mode). The app runs with an empty library; the log says why.
+          log.error('storage.load_failed', error);
         }
         const elsewhere = await sync.beingMadeElsewhere();
         const stories: Record<string, Story> = {};
@@ -310,12 +351,12 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
           if (IN_PROGRESS.has(story.status) && !elsewhere.has(story.id)) {
             // The app was closed while this story was being made.
             story = { ...story, status: 'failed', progress: undefined, error: 'Stopped before it was finished. Resume to continue where it left off.' };
-            void storage.saveStory(story);
+            persist('saveStory', story.id, storage.saveStory(story));
           }
           if (story.cover?.state === 'drawing' && !elsewhere.has(story.id)) {
             // The app was closed while its picture was being drawn; Settings offers to draw it again.
             story = { ...story, cover: undefined };
-            void storage.saveStory(story);
+            persist('saveStory', story.id, storage.saveStory(story));
           }
           stories[story.id] = story;
         }
@@ -335,7 +376,7 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
       createShelf: (targetLang, nativeLang, level) => {
         const shelf: Shelf = { id: newId(), targetLang, nativeLang, level, createdAt: Date.now() };
         set((state) => ({ shelves: [...state.shelves, shelf] }));
-        void storage.saveShelf(shelf);
+        persist('saveShelf', shelf.id, storage.saveShelf(shelf));
         sync.publish({ type: 'shelf', shelf });
         for (const topic of starterTopics(level, get().settings.interests)) {
           get().requestStory(shelf.id, { level, length: 'short', topic });
@@ -348,7 +389,7 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
         if (!shelf) return;
         const updated = { ...shelf, level };
         set((state) => ({ shelves: state.shelves.map((s) => (s.id === shelfId ? updated : s)) }));
-        void storage.saveShelf(updated);
+        persist('saveShelf', updated.id, storage.saveShelf(updated));
         sync.publish({ type: 'shelf', shelf: updated });
       },
 
@@ -357,7 +398,7 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
           if (story.shelfId === shelfId) get().deleteStory(story.id);
         }
         set((state) => ({ shelves: state.shelves.filter((s) => s.id !== shelfId) }));
-        void storage.removeShelf(shelfId);
+        persist('removeShelf', shelfId, storage.removeShelf(shelfId));
         sync.publish({ type: 'shelf-deleted', id: shelfId });
       },
 
@@ -391,7 +432,7 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
 
       deleteStory: (storyId) => {
         forgetStory(storyId);
-        void storage.removeStory(storyId);
+        persist('removeStory', storyId, storage.removeStory(storyId));
         sync.publish({ type: 'story-deleted', id: storyId });
       },
 
@@ -417,6 +458,7 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
         set({ shelves: [], stories: {} });
         await storage.clearLibrary();
         storage.clearSettings();
+        clearLog();
         set({ settings: storage.loadSettings() });
         sync.publish({ type: 'erased' });
       },

@@ -86,6 +86,13 @@ flowchart TD
 - **One responsive layout**: a tab bar on phones, a navigation rail from
   760px, safe-area aware for the edge-to-edge Android app
   ([ADR 0005](docs/adr/0005-one-responsive-layout.md)).
+- **The diagnostic log** (`src/lib/log.ts`) records boundaries only: a
+  story or cover that finished or failed (with the provider's status and
+  the original error and stack), storage that failed, and crashes. It
+  goes to the console (logcat on Android) and to the last 200 entries on
+  the device, which Settings → Troubleshooting copies for a bug report.
+  API keys are masked and story text is never logged; nothing is sent
+  anywhere.
 
 ## Run it
 

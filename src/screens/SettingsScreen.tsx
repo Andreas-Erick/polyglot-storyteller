@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { PROVIDER_API } from '../lib/ai/providers';
 import { keyOf, modelChoices, PROVIDERS, providerOf, type Provider } from '../lib/catalog';
 import { storiesWithoutCover } from '../lib/library';
+import { logText } from '../lib/log';
 import type { CoverStyle } from '../lib/types';
 import { useStore } from '../lib/store';
 import { go } from '../router';
@@ -150,6 +151,36 @@ function CoverSettings() {
   );
 }
 
+/** Copies the diagnostic log, for a bug report. It never holds API keys or story text. */
+function CopyDiagnostics() {
+  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const copy = async () => {
+    try {
+      const text = logText({ app: 'Polyglot Storyteller', version: __APP_VERSION__, userAgent: navigator.userAgent, copiedAt: new Date().toISOString() });
+      await navigator.clipboard.writeText(text);
+      setState('copied');
+    } catch {
+      setState('failed');
+    }
+  };
+  return (
+    <div className="card">
+      <p className="muted small">
+        If something goes wrong, copy this and paste it into your bug report. It lists recent errors and finished stories,
+        never your API keys or the stories themselves.
+      </p>
+      <button type="button" className="btn ghost" onClick={() => void copy()}>
+        {state === 'copied' ? 'Copied' : 'Copy diagnostic log'}
+      </button>
+      {state === 'failed' && (
+        <p className="muted small" role="alert">
+          The log could not be copied on this device.
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function SettingsScreen() {
   const settings = useStore((s) => s.settings);
   const updateSettings = useStore((s) => s.updateSettings);
@@ -249,11 +280,16 @@ export function SettingsScreen() {
       </section>
 
       <section className="group">
+        <h2 className="group-title">Troubleshooting</h2>
+        <CopyDiagnostics />
+      </section>
+
+      <section className="group">
         <h2 className="group-title danger-title">
           Erase everything
         </h2>
         <div className="card">
-          <p className="muted small">Deletes all shelves, stories, interests and the API keys from this device.</p>
+          <p className="muted small">Deletes all shelves, stories, interests, the API keys and the diagnostic log from this device.</p>
           <ConfirmButton
             label="Erase everything on this device"
             confirmLabel="Yes, erase everything"

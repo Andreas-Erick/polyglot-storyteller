@@ -8,7 +8,11 @@ import { createRoot } from 'react-dom/client';
 import { Capacitor } from '@capacitor/core';
 import { registerSW } from 'virtual:pwa-register';
 import { App } from './App';
+import { installCrashLogging, log } from './lib/log';
 import { closeOverlaysOnEscape } from './lib/overlays';
+
+installCrashLogging();
+log.info('app.start', { version: __APP_VERSION__, platform: Capacitor.getPlatform() });
 
 if (import.meta.env.DEV) {
   // Lets the library be inspected and seeded from the browser console during development.
@@ -27,7 +31,11 @@ if (Capacitor.isNativePlatform()) {
   registerSW({ immediate: true });
 }
 
-createRoot(document.getElementById('root')!).render(
+createRoot(document.getElementById('root')!, {
+  // Without these, a crash while rendering blanks the screen and leaves nothing behind to explain it.
+  onUncaughtError: (error, info) => log.error('react.uncaught_error', error, { componentStack: info.componentStack }),
+  onCaughtError: (error, info) => log.error('react.caught_error', error, { componentStack: info.componentStack }),
+}).render(
   <StrictMode>
     <App />
   </StrictMode>,

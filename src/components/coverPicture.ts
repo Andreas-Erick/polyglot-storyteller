@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { log } from '../lib/log';
 import { useStore } from '../lib/store';
 
 /** Object URLs of cover pictures already read from storage, by story id. A picture never changes once drawn. */
@@ -31,7 +32,11 @@ export function useCoverPicture(storyId: string, wanted: boolean): string | null
           loaded.set(storyId, made);
           return made;
         })
-        .catch(() => null)
+        .catch((error: unknown) => {
+          // The cover falls back to its colours; the log keeps why the picture could not be read.
+          log.error('cover.read_failed', error, { storyId });
+          return null;
+        })
         .finally(() => loading.delete(storyId));
       loading.set(storyId, pending);
     }

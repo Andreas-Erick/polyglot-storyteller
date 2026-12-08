@@ -1,6 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { CoverImage, Settings, Shelf, Story } from './types';
 import { DEFAULT_MODEL } from './catalog';
+import { log } from './log';
 
 interface Schema extends DBSchema {
   shelves: { key: string; value: Shelf };
@@ -78,7 +79,9 @@ export function loadSettings(): Settings {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
     return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<Settings>) };
-  } catch {
+  } catch (error) {
+    // The app starts over with the defaults (and without the saved keys); the log keeps why.
+    log.error('settings.load_failed', error);
     return { ...DEFAULT_SETTINGS };
   }
 }
@@ -86,8 +89,9 @@ export function loadSettings(): Settings {
 export function saveSettings(settings: Settings): void {
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-  } catch {
-    // Storage can be unavailable in private browsing; the app still works for the session.
+  } catch (error) {
+    // Storage can be unavailable in private browsing, or full; the app still works for the session.
+    log.error('settings.save_failed', error);
   }
 }
 

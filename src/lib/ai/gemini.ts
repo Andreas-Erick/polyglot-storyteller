@@ -138,7 +138,14 @@ function googleSaid(message: string): string {
 /** What failed: a story's model, or the picture model that paints covers. The advice differs. */
 type Purpose = 'story' | 'picture';
 
+/** A failed Gemini call as an error for the reader, keeping what Google said (status, reason, message) as its cause. */
 function httpError(status: number, failure: GeminiFailure, purpose: Purpose = 'story'): StoryError {
+  const shown = describeHttpError(status, failure, purpose);
+  const cause = Object.assign(new Error(failure.message), { name: 'GeminiHttpError', status, code: failure.reason || undefined });
+  return new StoryError(shown.kind, shown.message, { cause });
+}
+
+function describeHttpError(status: number, failure: GeminiFailure, purpose: Purpose): StoryError {
   const { message, reason, quota } = failure;
   const picture = purpose === 'picture';
   if (status === 429) {
@@ -173,10 +180,10 @@ function httpError(status: number, failure: GeminiFailure, purpose: Purpose = 's
 
 function toGeminiError(error: unknown): StoryError {
   if (error instanceof StoryError) return error;
-  if (error instanceof Error && error.name === 'AbortError') return new StoryError('aborted', 'Cancelled.');
+  if (error instanceof Error && error.name === 'AbortError') return new StoryError('aborted', 'Cancelled.', { cause: error });
   // fetch rejects with a TypeError when the request never reached the server.
   if (error instanceof TypeError) {
-    return new StoryError('network', 'Could not reach the Gemini API. Check your internet connection, then resume.');
+    return new StoryError('network', 'Could not reach the Gemini API. Check your internet connection, then resume.', { cause: error });
   }
   return asStoryError(error);
 }

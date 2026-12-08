@@ -25,22 +25,22 @@ function makeClient(apiKey: string): Anthropic {
 
 export function toStoryError(error: unknown): StoryError {
   if (error instanceof StoryError) return error;
-  if (error instanceof Anthropic.APIUserAbortError) return new StoryError('aborted', 'Cancelled.');
+  if (error instanceof Anthropic.APIUserAbortError) return new StoryError('aborted', 'Cancelled.', { cause: error });
   if (error instanceof Anthropic.AuthenticationError) {
-    return new StoryError('auth', 'The Claude API key was rejected. Check the key in Settings.');
+    return new StoryError('auth', 'The Claude API key was rejected. Check the key in Settings.', { cause: error });
   }
   if (error instanceof Anthropic.PermissionDeniedError) {
-    return new StoryError('auth', 'This API key is not allowed to use the selected model. Pick another model in Settings.');
+    return new StoryError('auth', 'This API key is not allowed to use the selected model. Pick another model in Settings.', { cause: error });
   }
   if (error instanceof Anthropic.RateLimitError) {
-    return new StoryError('rate', 'The Claude API rate limit was reached. Wait a minute, then resume.');
+    return new StoryError('rate', 'The Claude API rate limit was reached. Wait a minute, then resume.', { cause: error });
   }
   if (error instanceof Anthropic.APIConnectionError) {
-    return new StoryError('network', 'Could not reach the Claude API. Check your internet connection, then resume.');
+    return new StoryError('network', 'Could not reach the Claude API. Check your internet connection, then resume.', { cause: error });
   }
   if (error instanceof Anthropic.APIError) {
     const status = error.status ? ` (${error.status})` : '';
-    return new StoryError('api', `The Claude API returned an error${status}: ${error.message}`);
+    return new StoryError('api', `The Claude API returned an error${status}: ${error.message}`, { cause: error });
   }
   return asStoryError(error);
 }
