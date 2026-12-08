@@ -141,11 +141,36 @@ npm run apk
 Builds the web app, copies it into `android/` and runs Gradle. Needs
 the Android SDK and JDK 21+; without `JAVA_HOME` it uses the Java that
 ships with Android Studio. Copy `Storyteller.apk` to the phone and open
-it to install. It is debug-signed, fine for sideloading; the Play Store
-would need a release key.
+it to install. Local builds are debug-signed; the signed APK of each
+release is attached to its
+[GitHub Release](https://github.com/Andreas-Erick/polyglot-storyteller/releases).
 
 `android/` is a normal Android Studio project. After changing web code,
 `npx cap sync android` copies the new build in.
+
+## Releasing
+
+Releases are built and published by
+[`.github/workflows/release.yml`](.github/workflows/release.yml).
+Bump the version and push the tag:
+
+```bash
+npm version minor          # or patch / major / 1.4.0
+git push --follow-tags
+```
+
+The workflow checks that the tag matches `package.json`, runs
+`npm run check`, builds the web app and a signed Android APK, verifies
+the signature, and publishes a GitHub Release with the APK, the web
+app as a zip and SHA-256 checksums. The Android `versionCode` comes
+from the version (1.4.2 becomes 10402), so every release installs over
+the previous one.
+
+The APK is signed with a release key held in four repository secrets:
+`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
+`ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. To try the workflow
+without publishing, run it by hand from the Actions tab: it uploads
+the files as a workflow artifact instead.
 
 ## Install as a web app
 

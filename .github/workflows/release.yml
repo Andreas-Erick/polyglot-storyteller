@@ -1,0 +1,119 @@
+name: Release
+
+# Publishes a GitHub Release when a version tag is pushed (npm version <x.y.z> && git push --follow-tags).
+# Run it by hand ("Run workflow") for a dry run: it builds and uploads the files as a workflow artifact,
+# but publishes nothing.
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to build, e.g. 0.2.0 (dry run: nothing is published)'
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TAG: ${{ github.event_name == 'push' && github.ref_name || format('v{0}', inputs.version) }}
+      PUBLISH: ${{ github.event_name == 'push' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Work out the version
+        run: |
+          version="${TAG#v}"
+          if ! [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "::error::'$TAG' is not a version like v1.2.3"; exit 1
+          fi
+          major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]}
+          if (( minor > 99 || patch > 99 )); then
+            echo "::error::minor and patch must be below 100 (they form the Android versionCode)"; exit 1
+          fi
+          # A published release must match package.json, so the tag and the code agree.
+          package=$(node -p "require('./package.json').version")
+          if [[ "$PUBLISH" == "true" && "$package" != "$version" ]]; then
+            echo "::error::Tag $TAG does not match package.json version $package"; exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$((major * 10000 + minor * 100 + patch))" >> "$GITHUB_ENV"
+
+      - run: npm ci
+
+      # Type-check, unit tests and the production web build (dist/).
+      - run: npm run check
+
+      - name: Package the web app
+        run: |
+          mkdir -p release
+          (cd dist && zip -qr "../release/polyglot-storyteller-web-$TAG.zip" .)
+
+      - name: Copy the web app into the Android project
+        run: npx cap sync android
+
+      - name: Decode the signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [[ -z "$KEYSTORE_BASE64" ]]; then
+            echo "::error::The ANDROID_KEYSTORE_BASE64 secret is missing; a release must be signed"; exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Build the signed APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon \
+            -PversionName="$VERSION" -PversionCode="$VERSION_CODE"
+
+      - name: Check the signature
+        run: |
+          build_tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          "$build_tools/apksigner" verify --print-certs "$apk"
+          cp "$apk" "release/polyglot-storyteller-$TAG.apk"
+          (cd release && sha256sum * > SHA256SUMS.txt)
+          rm -f "$RUNNER_TEMP/release.jks"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: polyglot-storyteller-${{ env.TAG }}
+          path: release/
+          if-no-files-found: error
+
+      - name: Publish the release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" release/* \
+            --verify-tag \
+            --title "Polyglot Storyteller $TAG" \
+            --generate-notes
