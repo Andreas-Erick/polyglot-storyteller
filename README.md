@@ -144,9 +144,16 @@ npm run apk
 Builds the web app, copies it into `android/` and runs Gradle. Needs
 the Android SDK and JDK 21+; without `JAVA_HOME` it uses the Java that
 ships with Android Studio. Copy `Storyteller.apk` to the phone and open
-it to install. Local builds are debug-signed; the signed APK of each
-release is attached to its
+it to install. The signed APK of each release is attached to its
 [GitHub Release](https://github.com/Andreas-Erick/polyglot-storyteller/releases).
+
+Local builds are signed with the release key when one is configured,
+so they install over a release and the other way round. Put the key in
+`android/keystore.properties` (git-ignored) or in the same four
+environment variables the release workflow uses; see the top of
+[`scripts/build-apk.mjs`](scripts/build-apk.mjs). Without a key the
+build is debug-signed, and Android will refuse to install it over a
+release (or a release over it) until the app is uninstalled.
 
 `android/` is a normal Android Studio project. After changing web code,
 `npx cap sync android` copies the new build in.
