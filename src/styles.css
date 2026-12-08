@@ -826,7 +826,8 @@ textarea::placeholder {
   font-size: clamp(0.78rem, 12cqi, 1.05rem);
   font-weight: 600;
   line-height: 1.2;
-  text-wrap: balance;
+  /* Fill lines greedily: balancing could leave a lone short word ("A") on the first line. */
+  text-wrap: pretty;
   /* Break inside a word only when it cannot fit on a line at all. */
   overflow-wrap: break-word;
   hyphens: auto;
