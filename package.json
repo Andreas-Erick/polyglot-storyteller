@@ -2,6 +2,15 @@
   "name": "polyglot-storyteller",
   "private": true,
   "version": "0.1.0",
+  "description": "Graded short stories in the language you're learning, with every word translated. Web app (PWA) and Android app; bring your own Claude or Gemini API key.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Andreas-Erick/polyglot-storyteller.git"
+  },
+  "engines": {
+    "node": ">=22"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,6 +19,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "check": "npm run typecheck && npm test && vite build",
     "icons": "node scripts/build-icons.mjs",
     "apk": "node scripts/build-apk.mjs"
   },

@@ -17,3 +17,7 @@ The words this codebase uses for its domain. Code, tests and reviews should use 
 **Story queue**: the Library's rule that at most two stories are made at once, in the order they were asked for; deleting a story cancels it, and it never comes back.
 
 **Overlay**: anything on top of a screen that can be dismissed: a sheet or the word card. Escape and Android's back button close the overlay opened last (`src/lib/overlays.ts`).
+
+**Provider**: the company whose model writes a story, Claude (Anthropic) or Gemini (Google). The selected model decides the provider, and the provider decides which API key is used (`src/lib/catalog.ts`). Each provider implements the same `AiCaller` (`src/lib/ai/caller.ts`).
+
+**Tab sync**: how several open tabs of the web app stay in step: changes are broadcast to the other tabs, and a story being made in one tab is locked so the others leave it alone (`src/lib/tabs.ts`).
