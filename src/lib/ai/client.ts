@@ -7,9 +7,15 @@ import { asStoryError, parseReply, StoryError, type AiCaller, type AiRequest, ty
 export { StoryError } from './caller';
 export type { AiCaller, AiRequest, AiResult, Effort, StoryErrorKind } from './caller';
 
-// Thinking tokens count towards this limit, so it is generous. Responses are
-// streamed, which keeps long generations clear of HTTP timeouts.
-const MAX_TOKENS = 32000;
+// Each reply may use as many tokens as the model allows. Thinking counts
+// towards the limit, and both the thinking and the text grow with the length
+// of the story, so any fixed cap below the model's own cuts long stories off.
+// Tokens are billed as used, so the ceiling costs nothing by itself. Replies
+// are streamed, which keeps long generations clear of HTTP timeouts.
+//
+// Used only when the model's ceiling cannot be looked up: every model the
+// app can be pointed at accepts it.
+const FALLBACK_MAX_TOKENS = 32000;
 
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 
@@ -80,15 +86,30 @@ export function readReply<T>(reply: RawReply, schema: z.ZodType<T>): AiResult<T>
 }
 
 /** The part of the SDK client the caller uses. Tests pass a stand-in at this HTTP boundary. */
-export type MessagesClient = Pick<Anthropic, 'messages' | 'beta'>;
+export type MessagesClient = Pick<Anthropic, 'messages' | 'beta' | 'models'>;
+
+/** The most output tokens the model accepts per reply, as the Models API reports it (free to ask). */
+async function outputCeiling(client: MessagesClient, model: string): Promise<number> {
+  try {
+    const info = await client.models.retrieve(model);
+    return info.max_tokens && info.max_tokens > 0 ? info.max_tokens : FALLBACK_MAX_TOKENS;
+  } catch {
+    // Not knowing the ceiling must not stop the story: the reply itself reports any real problem with the key.
+    return FALLBACK_MAX_TOKENS;
+  }
+}
 
 export function createAiCaller(apiKey: string, model: string, client: MessagesClient = makeClient(apiKey)): AiCaller {
   // Set to false if the API turns down the fallback option, so later calls skip it.
   let useFallback = true;
+  // Looked up on the first call and kept for the rest.
+  let ceiling: Promise<number> | undefined;
 
   return async function call<T>(request: AiRequest<T>): Promise<AiResult<T>> {
     const messages = [{ role: 'user' as const, content: request.user }];
     try {
+      ceiling ??= outputCeiling(client, model);
+      const maxTokens = await ceiling;
       if (useFallback) {
         try {
           // If the chosen model declines a request for policy reasons, the
@@ -97,7 +118,7 @@ export function createAiCaller(apiKey: string, model: string, client: MessagesCl
           const stream = client.beta.messages.stream(
             {
               model,
-              max_tokens: MAX_TOKENS,
+              max_tokens: maxTokens,
               system: request.system,
               messages,
               thinking: { type: 'adaptive' },
@@ -119,7 +140,7 @@ export function createAiCaller(apiKey: string, model: string, client: MessagesCl
       const stream = client.messages.stream(
         {
           model,
-          max_tokens: MAX_TOKENS,
+          max_tokens: maxTokens,
           system: request.system,
           messages,
           thinking: { type: 'adaptive' },

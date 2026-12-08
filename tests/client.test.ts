@@ -61,10 +61,13 @@ describe('toStoryError', () => {
 });
 
 /** A stand-in for the SDK client at the HTTP boundary: each stream call answers with the next scripted outcome. */
-function scriptedClient(beta: (RawReply | Error)[], plain: (RawReply | Error)[]) {
+function scriptedClient(beta: (RawReply | Error)[], plain: (RawReply | Error)[], ceiling: number | null | Error = 128000) {
   const calls = { beta: 0, plain: 0 };
-  const stream = (queue: (RawReply | Error)[], key: keyof typeof calls) => () => {
+  const sent: { max_tokens: number }[] = [];
+  let lookups = 0;
+  const stream = (queue: (RawReply | Error)[], key: keyof typeof calls) => (params: { max_tokens: number }) => {
     calls[key]++;
+    sent.push(params);
     const next = queue.shift();
     if (!next) throw new Error(`unexpected ${key} call`);
     return { finalMessage: async () => (next instanceof Error ? Promise.reject(next) : next) };
@@ -72,8 +75,15 @@ function scriptedClient(beta: (RawReply | Error)[], plain: (RawReply | Error)[])
   const client = {
     beta: { messages: { stream: stream(beta, 'beta') } },
     messages: { stream: stream(plain, 'plain') },
+    models: {
+      retrieve: async () => {
+        lookups++;
+        if (ceiling instanceof Error) throw ceiling;
+        return { max_tokens: ceiling };
+      },
+    },
   } as unknown as MessagesClient;
-  return { client, calls };
+  return { client, calls, sent, lookups: () => lookups };
 }
 
 const request = { system: 's', user: 'u', schema: Schema, effort: 'low' as const };
@@ -93,6 +103,32 @@ describe('createAiCaller', () => {
     expect((await ai(request)).data).toEqual({ word: 'hestur' });
     await ai(request);
     expect(calls).toEqual({ beta: 1, plain: 2 });
+  });
+
+  // A story's thinking and text grow with its length; a fixed 32,000-token cap cut long and very long stories off
+  // ("The reply was cut off before it finished") while the models themselves allow four times that.
+  it("gives every reply the model's own output ceiling, looked up once", async () => {
+    const { client, sent, lookups } = scriptedClient([reply(), reply()], [], 128000);
+    const ai = createAiCaller('key', 'model', client);
+    await ai(request);
+    await ai(request);
+    expect(sent.map((p) => p.max_tokens)).toEqual([128000, 128000]);
+    expect(lookups()).toBe(1);
+  });
+
+  it('keeps the same ceiling on the request without the fallback option', async () => {
+    const { client, sent } = scriptedClient([status(400)], [reply()], 64000);
+    await createAiCaller('key', 'model', client)(request);
+    expect(sent.map((p) => p.max_tokens)).toEqual([64000, 64000]);
+  });
+
+  it.each([
+    ['the lookup fails', status(500)],
+    ['the model reports no ceiling', null],
+  ])('falls back to a ceiling every model accepts when %s', async (_name, ceiling) => {
+    const { client, sent } = scriptedClient([reply()], [], ceiling);
+    await expect(createAiCaller('key', 'model', client)(request)).resolves.toMatchObject({ data: { word: 'hestur' } });
+    expect(sent[0].max_tokens).toBe(32000);
   });
 
   it('reports other failures as story errors without retrying', async () => {

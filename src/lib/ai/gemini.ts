@@ -8,7 +8,6 @@ import { asStoryError, parseReply, StoryError, type AiCaller, type AiRequest, ty
  */
 
 const API = 'https://generativelanguage.googleapis.com/v1beta';
-const MAX_OUTPUT_TOKENS = 32000;
 /** Waits before retrying a rate-limited or failed request (the Claude SDK does the same for Claude). */
 const RETRY_DELAYS_MS = [1500, 4000, 9000];
 
@@ -237,10 +236,11 @@ export function createGeminiCaller(apiKey: string, model: string, options: Gemin
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: request.system }] },
         contents: [{ role: 'user', parts: [{ text: request.user }] }],
+        // No maxOutputTokens: left out, it is the model's own ceiling. Thinking counts towards it and grows with
+        // the length of the story, so any fixed cap below the model's cuts long stories off.
         generationConfig: {
           responseMimeType: 'application/json',
           responseJsonSchema: geminiSchema(request.schema),
-          maxOutputTokens: MAX_OUTPUT_TOKENS,
           ...(thinking ? { thinkingConfig: { thinkingLevel: THINKING_LEVEL[request.effort] } } : {}),
         },
       }),

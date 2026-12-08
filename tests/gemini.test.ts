@@ -100,6 +100,14 @@ describe('createGeminiCaller', () => {
     });
   });
 
+  // Thinking counts towards the output limit. A fixed 32,000 cut long stories off; left unset, Gemini allows the
+  // model's own ceiling.
+  it("leaves the output limit at the model's own ceiling", async () => {
+    const { fetch, requests } = scriptedFetch(json(200, reply()));
+    await createGeminiCaller('k', 'gemini-4-carbon', { fetch, sleep: noWait })(request);
+    expect(requests[0].body.generationConfig).not.toHaveProperty('maxOutputTokens');
+  });
+
   it('retries a rate-limited request and then succeeds', async () => {
     const { fetch, requests } = scriptedFetch(apiError(429, 'Resource exhausted'), apiError(503, 'Overloaded'), json(200, reply()));
     await expect(createGeminiCaller('k', 'm', { fetch, sleep: noWait })(request)).resolves.toMatchObject({ data: { word: 'hestur' } });
