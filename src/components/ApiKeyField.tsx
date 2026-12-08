@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { PROVIDERS, providerOf, type Provider } from '../lib/catalog';
+import { PROVIDER_API } from '../lib/ai/providers';
+import { KEY_FIELD, keyOf, PROVIDERS, providerOf, type Provider } from '../lib/catalog';
 import { useStore } from '../lib/store';
 
 /** Enter, check and save the API key of one provider (Claude or Gemini). */
@@ -7,7 +8,7 @@ export function ApiKeyField({ provider, onSaved, saveLabel }: { provider: Provid
   const settings = useStore((s) => s.settings);
   const updateSettings = useStore((s) => s.updateSettings);
   const info = PROVIDERS[provider];
-  const saved = provider === 'gemini' ? settings.geminiKey : settings.apiKey;
+  const saved = keyOf(settings, provider);
   const [draft, setDraft] = useState(saved);
   const [state, setState] = useState<'idle' | 'checking' | 'saved'>('idle');
   const [error, setError] = useState('');
@@ -24,13 +25,8 @@ export function ApiKeyField({ provider, onSaved, saveLabel }: { provider: Provid
     // Check against a model of this provider: the selected one, or the provider's default.
     const model = providerOf(settings.model) === provider ? settings.model : info.defaultModel;
     try {
-      if (provider === 'gemini') {
-        await (await import('../lib/ai/gemini')).verifyGeminiKey(key, model);
-        updateSettings({ geminiKey: key });
-      } else {
-        await (await import('../lib/ai/client')).verifyApiKey(key, model);
-        updateSettings({ apiKey: key });
-      }
+      await PROVIDER_API[provider].verify(key, model);
+      updateSettings({ [KEY_FIELD[provider]]: key });
       setState('saved');
       onSaved?.();
     } catch (failure) {

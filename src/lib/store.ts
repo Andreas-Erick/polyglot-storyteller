@@ -1,4 +1,5 @@
 import * as db from './db';
+import { PROVIDER_API } from './ai/providers';
 import { createLibrary } from './library';
 import { browserTabSync } from './tabs';
 
@@ -6,8 +7,5 @@ import { browserTabSync } from './tabs';
 export const useStore = createLibrary({
   storage: db,
   sync: browserTabSync(),
-  connect: async (provider, apiKey, model) =>
-    provider === 'gemini'
-      ? (await import('./ai/gemini')).createGeminiCaller(apiKey, model)
-      : (await import('./ai/client')).createAiCaller(apiKey, model),
+  connect: (provider, apiKey, model) => PROVIDER_API[provider].connect(apiKey, model),
 });

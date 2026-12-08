@@ -244,9 +244,12 @@ export function providerOf(modelId: string): Provider {
   return MODELS.find((m) => m.id === modelId)?.provider ?? (modelId.startsWith('gemini-') ? 'gemini' : 'claude');
 }
 
+/** Where each provider's key is kept in the settings. */
+export const KEY_FIELD: Record<Provider, 'apiKey' | 'geminiKey'> = { claude: 'apiKey', gemini: 'geminiKey' };
+
 /** The saved key for a provider. */
 export function keyOf(settings: Pick<Settings, 'apiKey' | 'geminiKey'>, provider: Provider): string {
-  return provider === 'gemini' ? settings.geminiKey : settings.apiKey;
+  return settings[KEY_FIELD[provider]];
 }
 
 /** The key the selected model needs, or '' when it has not been added. */
