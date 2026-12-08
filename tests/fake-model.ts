@@ -55,5 +55,6 @@ export function defaultAuthor() {
     title: 'Kaffi',
     summary: 'Anna trinkt Kaffee.',
     paragraphs: [['Anna drekkur kaffi.', 'Hún  er glöð. '], [''], ['„Takk!“ segir hún.']],
+    emoji: '☕',
   };
 }

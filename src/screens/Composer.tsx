@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Icon, LevelPills, Sheet, type IconName } from '../components/parts';
-import { LENGTH_INFO, LEVEL_INFO, PRESET_TOPICS, pick } from '../lib/catalog';
+import { LENGTH_INFO, LEVEL_INFO, PRESET_TOPICS, TOPIC_EMOJI, pick } from '../lib/catalog';
 import { useStore } from '../lib/store';
 import { LENGTHS, type Level, type Shelf, type StoryLength, type TopicSpec } from '../lib/types';
 import { href } from '../router';
@@ -14,25 +14,6 @@ const SOURCES: { id: Source; label: string; icon: IconName }[] = [
   { id: 'custom', label: 'My idea', icon: 'pen' },
   { id: 'surprise', label: 'Surprise me', icon: 'shuffle' },
 ];
-
-const TOPIC_EMOJI: Record<string, string> = {
-  meeting: '👋',
-  everyday: '☕',
-  food: '🥐',
-  travel: '🧳',
-  family: '🏡',
-  work: '🎒',
-  city: '🚋',
-  nature: '🌦️',
-  animals: '🦊',
-  mystery: '🔍',
-  humor: '🙃',
-  folktale: '🧚',
-  scifi: '🚀',
-  love: '💌',
-  holiday: '🎉',
-  history: '🏛️',
-};
 
 export function Composer({ shelf, onDone }: { shelf: Shelf; onDone: () => void }) {
   const interests = useStore((s) => s.settings.interests);

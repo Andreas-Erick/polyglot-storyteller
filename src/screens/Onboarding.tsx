@@ -12,9 +12,15 @@ const STEPS = ['Welcome', 'Interests', 'API key', 'First shelf'];
 function WelcomeArt() {
   return (
     <div className="welcome-art" aria-hidden="true">
-      <span className="fan lvl-a1 pat-0">Kaffihúsið</span>
-      <span className="fan lvl-b1 pat-2">Le phare</span>
-      <span className="fan lvl-c2 pat-1">Der Zug</span>
+      <span className="fan lvl-a1 pat-0">
+        <span className="cover-emblem">☕</span>Kaffihúsið
+      </span>
+      <span className="fan lvl-b1 pat-2">
+        <span className="cover-emblem">🗼</span>Le phare
+      </span>
+      <span className="fan lvl-c2 pat-1">
+        <span className="cover-emblem">🚂</span>Der Zug
+      </span>
       <span className="word-bubble">
         <span className="wb-word">phare</span>
         <span className="wb-gloss">lighthouse</span>

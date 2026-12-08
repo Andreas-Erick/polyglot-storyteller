@@ -77,6 +77,7 @@ The brief gives a CEFR level and describes what a reader at that level can handl
 - title: a short title in the story language, as simple as the story itself.
 - summary: one sentence in the reader's language saying what the story is about, without giving away the ending.
 - paragraphs: the story as a list of paragraphs, each a list of sentences. Put exactly one sentence in each item, written exactly as it should be printed, with its punctuation and quotation marks. A line of dialogue together with its "she said" tag is one item. Story text only: no translations, no explanations in brackets, no word lists, no markdown, no line breaks inside an item.
+- emoji: one single emoji for the book's cover, standing for the story's central object, animal, place or idea (for a story about a lighthouse: 🗼 or 🌊, not 📖). No faces or people, no flags, no text.
 </output>`;
 
 export interface AuthorInput {

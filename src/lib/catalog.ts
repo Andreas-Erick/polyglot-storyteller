@@ -103,6 +103,31 @@ export const PRESET_TOPICS: PresetTopic[] = [
   { id: 'history', label: 'A moment in history', brief: 'A fictional ordinary person living through a real historical moment of a place where the language is spoken. Keep every historical detail accurate.' },
 ];
 
+/** One emoji per preset topic: in the topic picker, and on a cover until the writer has chosen its own. */
+export const TOPIC_EMOJI: Record<string, string> = {
+  meeting: '👋',
+  everyday: '☕',
+  food: '🥐',
+  travel: '🧳',
+  family: '🏡',
+  work: '🎒',
+  city: '🚋',
+  nature: '🌦️',
+  animals: '🦊',
+  mystery: '🔍',
+  humor: '🙃',
+  folktale: '🧚',
+  scifi: '🚀',
+  love: '💌',
+  holiday: '🎉',
+  history: '🏛️',
+};
+
+/** What a cover shows: the writer's emoji, else the preset topic's, else nothing (an interest or own idea not yet written). */
+export function coverEmblem(story: { emoji?: string; topic: TopicSpec }): string | undefined {
+  return story.emoji ?? (story.topic.kind === 'preset' ? TOPIC_EMOJI[story.topic.id] : undefined);
+}
+
 const PRESET_BY_ID = new Map(PRESET_TOPICS.map((t) => [t.id, t]));
 
 export function presetTopic(id: string): PresetTopic | undefined {

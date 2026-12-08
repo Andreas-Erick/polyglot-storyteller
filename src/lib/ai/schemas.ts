@@ -9,6 +9,8 @@ export const AuthorSchema = z.object({
   title: z.string(),
   summary: z.string(),
   paragraphs: z.array(z.array(z.string())),
+  // Last, so it is chosen once the story exists.
+  emoji: z.string(),
 });
 export type AuthorOutput = z.infer<typeof AuthorSchema>;
 

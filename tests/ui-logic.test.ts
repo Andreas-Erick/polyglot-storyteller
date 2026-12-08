@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { coverEmblem } from '../src/lib/catalog';
 import { closeTopOverlay, openOverlay } from '../src/lib/overlays';
 import { beingMade, isUnread, nextToRead, overallProgress, shelfSummary, stageText } from '../src/lib/status';
 import type { Story } from '../src/lib/types';
@@ -87,5 +88,13 @@ describe('story status', () => {
     expect(nextToRead(stories)?.id).toBe('d');
     expect(beingMade(stories).map((s) => s.id)).toEqual(['c']);
     expect(isUnread(stories.a)).toBe(false);
+  });
+});
+
+describe('coverEmblem', () => {
+  it("prefers the writer's emoji, then the preset topic's, else shows none", () => {
+    expect(coverEmblem({ emoji: '🗼', topic: { kind: 'preset', id: 'travel' } })).toBe('🗼');
+    expect(coverEmblem({ topic: { kind: 'preset', id: 'travel' } })).toBe('🧳');
+    expect(coverEmblem({ topic: { kind: 'custom', text: 'Vikings' } })).toBeUndefined();
   });
 });

@@ -102,6 +102,8 @@ export interface Story {
   title: string;
   /** One-line teaser in the reader's language. */
   summary: string;
+  /** One emoji the writer chose for the cover. Missing on stories written before covers had one. */
+  emoji?: string;
   sentences: Sentence[];
   status: StoryStatus;
   /** 0..1 progress within the current stage, when known. */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { StoryError, type AiCaller } from '../src/lib/ai/caller';
-import { runPipeline } from '../src/lib/ai/pipeline';
+import { coverEmoji, runPipeline } from '../src/lib/ai/pipeline';
 import { GlossSchema } from '../src/lib/ai/schemas';
 import { cleanCheck, cleanProof, fakeAi, glossEverything } from './fake-model';
 import type { Shelf, Story } from '../src/lib/types';
@@ -37,6 +37,7 @@ describe('runPipeline', () => {
 
     expect(story.status).toBe('ready');
     expect(story.title).toBe('Kaffi');
+    expect(story.emoji).toBe('☕');
     // Title is sentence 0; empty paragraphs are dropped; whitespace is tidied.
     expect(story.sentences.map((s) => [s.p, s.text])).toEqual([
       [-1, 'Kaffi'],
@@ -224,7 +225,7 @@ describe('runPipeline', () => {
     // Two sentences of 100 words each make two annotation chunks that run at the same time.
     const long = (word: string) => `${Array(100).fill(word).join(' ')}.`;
     const { ai: fake } = fakeAi({
-      author: () => ({ title: 'Löng', summary: 'Lang.', paragraphs: [[long('orð'), long('saga')]] }),
+      author: () => ({ title: 'Löng', summary: 'Lang.', paragraphs: [[long('orð'), long('saga')]], emoji: '📖' }),
       gloss: (call, user) => {
         if (call === 1) throw new StoryError('network', 'offline');
         return glossEverything(user);
@@ -250,7 +251,21 @@ describe('runPipeline', () => {
   });
 
   it('rejects an empty story', async () => {
-    const { ai } = fakeAi({ author: () => ({ title: 'x', summary: '', paragraphs: [[' ']] }) });
+    const { ai } = fakeAi({ author: () => ({ title: 'x', summary: '', paragraphs: [[' ']], emoji: '' }) });
     await expect(run(blankStory(), ai)).rejects.toThrow(/empty story/);
+  });
+});
+
+describe('coverEmoji', () => {
+  it('keeps the first emoji whole, including joined and variant forms', () => {
+    expect(coverEmoji(' 🌦️ ')).toBe('🌦️');
+    expect(coverEmoji('🐻‍❄️ and 🦊')).toBe('🐻‍❄️');
+    expect(coverEmoji('lighthouse 🗼')).toBe('🗼');
+  });
+
+  it('gives nothing for text, flags or an empty reply', () => {
+    expect(coverEmoji('lighthouse')).toBeUndefined();
+    expect(coverEmoji('🇫🇷')).toBeUndefined();
+    expect(coverEmoji('')).toBeUndefined();
   });
 });

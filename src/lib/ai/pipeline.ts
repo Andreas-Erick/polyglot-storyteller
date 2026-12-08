@@ -32,6 +32,17 @@ function clean(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
+const PICTOGRAPH = /\p{Extended_Pictographic}/u;
+
+/** The first emoji in the writer's reply, or undefined when it sent none (a flag, letters, nothing). */
+export function coverEmoji(text: string): string | undefined {
+  const segments = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text.trim());
+  for (const { segment } of segments) {
+    if (PICTOGRAPH.test(segment)) return segment;
+  }
+  return undefined;
+}
+
 function addUsage(story: Story, usage: Usage): void {
   story.usage = { input: story.usage.input + usage.input, output: story.usage.output + usage.output };
 }
@@ -156,6 +167,7 @@ async function write(story: Story, ctx: PipelineContext): Promise<void> {
   }
   story.title = title;
   story.summary = clean(data.summary);
+  story.emoji = coverEmoji(data.emoji);
   story.sentences = sentences;
 }
 

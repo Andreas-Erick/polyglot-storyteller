@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { INTEREST_SUGGESTIONS, LEVEL_INFO } from '../lib/catalog';
+import { coverEmblem, INTEREST_SUGGESTIONS, LEVEL_INFO } from '../lib/catalog';
 import { LANGUAGES, lang } from '../lib/languages';
 import { openOverlay } from '../lib/overlays';
 import { isInProgress, isUnread, overallProgress, stageShort, stageText } from '../lib/status';
@@ -78,7 +78,7 @@ export function hashOf(text: string): number {
 
 /* -------------------------------- cover ------------------------------- */
 
-/** A generated book cover: the level sets the colour, the story id sets the pattern. */
+/** A generated book cover: the level sets the colour, the story id sets the pattern, and an emoji stands for the story. */
 export function Cover({
   story,
   size = 'md',
@@ -94,6 +94,7 @@ export function Cover({
   const h = hashOf(story.id);
   const busy = isInProgress(story);
   const failed = story.status === 'failed';
+  const emblem = coverEmblem(story);
   const style = {
     '--px': `${15 + (h % 70)}%`,
     '--py': `${10 + ((h >> 3) % 60)}%`,
@@ -107,6 +108,7 @@ export function Cover({
     >
       <span className="cover-level">{story.level}</span>
       {isUnread(story) && <span className="cover-ribbon" />}
+      {emblem && <span className="cover-emblem">{emblem}</span>}
       {size !== 'sm' && (
         <span className="cover-title" lang={story.title ? code : 'en'}>
           {story.title || story.topicLabel}
