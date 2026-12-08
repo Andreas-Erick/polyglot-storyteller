@@ -746,6 +746,8 @@ textarea::placeholder {
 /* -------------------------------- cover ------------------------------ */
 
 .cover {
+  /* Titles scale with the cover, so one long word fits instead of breaking. */
+  container-type: inline-size;
   position: relative;
   flex: none;
   display: flex;
@@ -821,11 +823,12 @@ textarea::placeholder {
   -webkit-box-orient: vertical;
   overflow: hidden;
   font-family: var(--story);
-  font-size: 1.05rem;
+  font-size: clamp(0.78rem, 12cqi, 1.05rem);
   font-weight: 600;
   line-height: 1.2;
   text-wrap: balance;
-  overflow-wrap: anywhere;
+  /* Break inside a word only when it cannot fit on a line at all. */
+  overflow-wrap: break-word;
   hyphens: auto;
   text-shadow: 0 1px 8px rgb(0 0 0 / 0.25);
 }
