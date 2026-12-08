@@ -86,7 +86,7 @@ flowchart TD
 
 ## Run it
 
-Needs Node 22 or newer.
+Needs Node 24 or newer (the Capacitor CLI requires it).
 
 ```bash
 npm install
