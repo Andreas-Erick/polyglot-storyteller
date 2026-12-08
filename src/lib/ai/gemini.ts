@@ -68,31 +68,105 @@ const defaultSleep = (ms: number, signal?: AbortSignal) =>
   });
 
 interface GeminiErrorBody {
-  error?: { code?: number; message?: string; status?: string; details?: { reason?: string }[] };
+  error?: {
+    code?: number;
+    message?: string;
+    status?: string;
+    details?: {
+      reason?: string;
+      /** QuotaFailure: which quota was exceeded. */
+      violations?: { quotaMetric?: string; quotaId?: string; quotaValue?: string }[];
+      /** RetryInfo: how long Google asks the caller to wait, e.g. "36s". */
+      retryDelay?: string;
+    }[];
+  };
 }
 
-async function readError(response: Response): Promise<{ message: string; reason: string }> {
+export interface GeminiFailure {
+  message: string;
+  reason: string;
+  /** What a 429 says about the quota that was hit. */
+  quota: {
+    /** The key has no quota at all for the model (limit 0), as Google does for image models on the free tier. */
+    none: boolean;
+    /** A per-day quota ran out: waiting a minute does not help. */
+    daily: boolean;
+    retryAfterMs?: number;
+  };
+}
+
+export async function readError(response: Response): Promise<GeminiFailure> {
   try {
     const body = (await response.json()) as GeminiErrorBody;
-    const reason = body.error?.details?.find((d) => d.reason)?.reason ?? body.error?.status ?? '';
-    return { message: body.error?.message ?? response.statusText, reason };
+    const details = body.error?.details ?? [];
+    const message = body.error?.message ?? response.statusText;
+    const reason = details.find((d) => d.reason)?.reason ?? body.error?.status ?? '';
+    const violations = details.flatMap((d) => d.violations ?? []);
+    const delay = details.find((d) => d.retryDelay)?.retryDelay;
+    const seconds = delay ? Number.parseFloat(delay) : Number.NaN;
+    return {
+      message,
+      reason,
+      quota: {
+        none: /limit:\s*0\b/.test(message) || violations.some((v) => v.quotaValue === '0'),
+        daily: violations.some((v) => /per ?day/i.test(v.quotaId ?? '')),
+        retryAfterMs: Number.isFinite(seconds) ? seconds * 1000 : undefined,
+      },
+    };
   } catch {
-    return { message: response.statusText, reason: '' };
+    return { message: response.statusText, reason: '', quota: { none: false, daily: false } };
   }
 }
 
-function httpError(status: number, { message, reason }: { message: string; reason: string }): StoryError {
+/** The longest the app waits on Google's own retry hint before trying again. */
+const MAX_RETRY_WAIT_MS = 60_000;
+
+/** How long to wait before trying again, or null when another try cannot help (no quota, or today's is used up). */
+function retryWait(status: number, failure: GeminiFailure, attempt: number): number | null {
+  if (!retryable(status) || attempt >= RETRY_DELAYS_MS.length) return null;
+  if (failure.quota.none || failure.quota.daily) return null;
+  return Math.min(Math.max(RETRY_DELAYS_MS[attempt], failure.quota.retryAfterMs ?? 0), MAX_RETRY_WAIT_MS);
+}
+
+/** What Google said, shortened: its "Quota exceeded for metric …" line when there is one, else its first sentence. */
+function googleSaid(message: string): string {
+  const line = message.split('\n').find((l) => /quota exceeded/i.test(l)) ?? message.split(/(?<=\.)\s/)[0];
+  const text = line.replace(/^\W+/, '').trim();
+  return text ? ` Google said: "${text.length > 180 ? `${text.slice(0, 179)}…` : text}"` : '';
+}
+
+/** What failed: a story's model, or the picture model that paints covers. The advice differs. */
+type Purpose = 'story' | 'picture';
+
+function httpError(status: number, failure: GeminiFailure, purpose: Purpose = 'story'): StoryError {
+  const { message, reason, quota } = failure;
+  const picture = purpose === 'picture';
+  if (status === 429) {
+    if (quota.none) {
+      return new StoryError(
+        'setup',
+        picture
+          ? 'Your Gemini key has no quota for pictures: Google gives image models a limit of 0 on the free tier. Turn on billing for the key\'s project in Google AI Studio, or choose emoji covers.'
+          : 'Your Gemini key has no quota for this model (limit 0, as Google sets for some models on the free tier). Turn on billing for the key\'s project in Google AI Studio, or pick another model.',
+      );
+    }
+    if (quota.daily) {
+      return new StoryError('rate', `Today's Gemini quota for ${picture ? 'pictures' : 'this model'} is used up. It resets at midnight Pacific time.${googleSaid(message)}`);
+    }
+    return new StoryError('rate', `The Gemini API rate limit was reached. Wait a minute, then ${picture ? 'paint it again from Settings' : 'resume'}.${googleSaid(message)}`);
+  }
   if (reason === 'API_KEY_INVALID' || /api key/i.test(message)) {
     return new StoryError('auth', 'The Gemini API key was rejected. Check the key in Settings.');
+  }
+  if (picture && (status === 403 || status === 404)) {
+    // The model setting does not choose the picture model, so the usual advice would mislead.
+    return new StoryError('auth', `This Gemini key cannot use the picture model (${COVER_MODEL}).`);
   }
   if (status === 401 || status === 403) {
     return new StoryError('auth', 'This Gemini API key is not allowed to use the selected model. Pick another model in Settings.');
   }
   if (status === 404) {
     return new StoryError('auth', 'The selected Gemini model is not available to this key. Pick another model in Settings.');
-  }
-  if (status === 429) {
-    return new StoryError('rate', 'The Gemini API rate limit or quota was reached. Wait a minute, then resume.');
   }
   return new StoryError('api', `The Gemini API returned an error (${status}): ${message}`);
 }
@@ -177,11 +251,10 @@ export function createGeminiCaller(apiKey: string, model: string, options: Gemin
           response = await post(request as AiRequest<unknown>, false);
         }
         if (response.ok) return readGeminiReply((await response.json()) as GeminiReply, request.schema);
-        if (retryable(response.status) && attempt < RETRY_DELAYS_MS.length) {
-          await sleep(RETRY_DELAYS_MS[attempt], request.signal);
-          continue;
-        }
-        throw httpError(response.status, await readError(response));
+        const failure = await readError(response);
+        const wait = retryWait(response.status, failure, attempt);
+        if (wait === null) throw httpError(response.status, failure);
+        await sleep(wait, request.signal);
       }
     } catch (error) {
       throw toGeminiError(error);
@@ -231,16 +304,10 @@ export async function drawGeminiCover(apiKey: string, prompt: string, options: G
         signal: options.signal,
       });
       if (response.ok) return readGeminiImage((await response.json()) as GeminiImageReply);
-      if (retryable(response.status) && attempt < RETRY_DELAYS_MS.length) {
-        await sleep(RETRY_DELAYS_MS[attempt], options.signal);
-        continue;
-      }
       const failure = await readError(response);
-      // The text-model messages would point at the model setting, which does not choose the picture model.
-      if ((response.status === 403 || response.status === 404) && failure.reason !== 'API_KEY_INVALID') {
-        throw new StoryError('auth', `This Gemini key cannot use the picture model (${COVER_MODEL}).`);
-      }
-      throw httpError(response.status, failure);
+      const wait = retryWait(response.status, failure, attempt);
+      if (wait === null) throw httpError(response.status, failure, 'picture');
+      await sleep(wait, options.signal);
     }
   } catch (error) {
     throw toGeminiError(error);

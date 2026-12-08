@@ -211,3 +211,50 @@ describe('drawGeminiCover', () => {
     await expect(drawGeminiCover('key', 'x', { fetch, sleep: noWait })).rejects.toThrow(COVER_MODEL);
   });
 });
+
+describe('Gemini quota errors', () => {
+  /** A 429 shaped like Google's: the message, then QuotaFailure and RetryInfo details. */
+  const quotaError = (quotaId: string, limit: string, retryDelay = '36s') =>
+    json(429, {
+      error: {
+        code: 429,
+        status: 'RESOURCE_EXHAUSTED',
+        message:
+          'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits.\n' +
+          `* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: ${limit}, model: ${COVER_MODEL}`,
+        details: [
+          { '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaMetric: 'generativelanguage.googleapis.com/generate_content_free_tier_requests', quotaId, quotaValue: limit }] },
+          { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay },
+        ],
+      },
+    });
+
+  it('stops at once and explains billing when the key has no picture quota at all (limit 0)', async () => {
+    const { fetch, requests } = scriptedFetch(quotaError('GenerateRequestsPerDayPerProjectPerModel-FreeTier', '0'));
+    const failure = drawGeminiCover('key', 'x', { fetch, sleep: noWait });
+    await expect(failure).rejects.toMatchObject({ kind: 'setup' });
+    await expect(drawGeminiCover('key', 'x', { fetch: scriptedFetch(quotaError('PerDay', '0')).fetch, sleep: noWait })).rejects.toThrow(/billing/);
+    // Retrying cannot help, so it is not retried.
+    expect(requests).toHaveLength(1);
+  });
+
+  it('does not retry a used-up daily quota, and quotes what Google said', async () => {
+    const { fetch, requests } = scriptedFetch(quotaError('GenerateRequestsPerDayPerProjectPerModel', '100'));
+    await expect(drawGeminiCover('key', 'x', { fetch, sleep: noWait })).rejects.toThrow(/Today's Gemini quota for pictures.*Quota exceeded for metric/);
+    expect(requests).toHaveLength(1);
+  });
+
+  it("waits as long as Google asks before retrying a per-minute limit, up to a minute", async () => {
+    const waits: number[] = [];
+    const sleep = async (ms: number) => void waits.push(ms);
+    const ok = json(200, { candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: btoa('png') } }] } }] });
+    const { fetch } = scriptedFetch(quotaError('GenerateRequestsPerMinutePerProjectPerModel', '10', '36s'), quotaError('PerMinute', '10', '300s'), ok);
+    await expect(drawGeminiCover('key', 'x', { fetch, sleep })).resolves.toMatchObject({ mimeType: 'image/png' });
+    expect(waits).toEqual([36_000, 60_000]);
+  });
+
+  it('gives story models the same diagnosis, with advice about the model setting', async () => {
+    const { fetch } = scriptedFetch(quotaError('GenerateRequestsPerDayPerProjectPerModel-FreeTier', '0'));
+    await expect(createGeminiCaller('k', 'm', { fetch, sleep: noWait })(request)).rejects.toThrow(/no quota for this model.*pick another model/);
+  });
+});
