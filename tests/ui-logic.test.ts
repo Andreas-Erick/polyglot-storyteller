@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coverPrompt } from '../src/lib/ai/prompts';
+import { coverMedium, coverPrompt } from '../src/lib/ai/prompts';
 import { coverEmblem } from '../src/lib/catalog';
 import { closeTopOverlay, openOverlay } from '../src/lib/overlays';
 import { beingMade, isUnread, nextToRead, readingOf, overallProgress, shelfSummary, stageText } from '../src/lib/status';
@@ -113,6 +113,15 @@ describe('coverPrompt', () => {
     expect(prompt).toMatch(/no text/i);
     // Optional lines leave no gaps.
     expect(coverPrompt({ title: 'T', summary: '', level: 'A1' }, { targetLang: 'is' })).not.toMatch(/\n\n\n/);
+  });
+
+  it('asks for a hand-made medium that is stable per story and varies across a shelf', () => {
+    expect(coverMedium('Vitinn')).toBe(coverMedium('Vitinn'));
+    const titles = ['Vitinn', 'Der Brief', 'La casa azul', 'Le marché', 'Il gatto', 'O farol', 'Kotka', 'Ulica'];
+    expect(new Set(titles.map(coverMedium)).size).toBeGreaterThan(2);
+    const prompt = coverPrompt({ title: 'Vitinn', summary: '', level: 'B1' }, { targetLang: 'is' });
+    expect(prompt).toContain(coverMedium('Vitinn'));
+    expect(prompt).toMatch(/imperfections/);
   });
 });
 

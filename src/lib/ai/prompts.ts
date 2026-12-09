@@ -379,6 +379,26 @@ const LEVEL_PALETTE: Record<Level, string> = {
   C2: 'garnet red',
 };
 
+/**
+ * Hand-made media for covers, each named with the flaws a real one leaves. Image models drift to the same glossy,
+ * airbrushed digital look unless told what physical process made the picture; naming the flaws keeps them in.
+ */
+export const COVER_MEDIA = [
+  'a gouache painting on cold-press paper: visible brush strokes, dry-brush edges where the paint ran thin, slightly chalky flat colour, and the tooth of the paper showing through',
+  'a linocut print in two or three inks: carved gouge marks in the flat areas, uneven ink coverage with white specks where the ink did not take, and the colours very slightly out of register',
+  'a risograph print in two or three spot colours: coarse grain, colours a little out of register so a sliver of paper shows at some edges, and a third colour where two inks overlap',
+  'a watercolour and ink drawing: wobbly hand-inked lines of varying weight, blooms and hard edges where washes dried, a faint pencil underdrawing, and patches of bare paper left unpainted',
+  'a mid-century screen-printed book jacket: flat hand-cut shapes, a few slightly rough edges, a limited set of inks, and textures added with a dry brush or a sponge',
+  'an oil pastel and coloured pencil drawing on toned paper: waxy, broken strokes, smudged edges, layered hatching, and the paper colour showing between strokes',
+] as const;
+
+/** A stable pick from the title, so one story always asks for the same medium and a shelf mixes several. */
+export function coverMedium(title: string): string {
+  let h = 0;
+  for (const ch of title) h = (Math.imul(h, 31) + ch.codePointAt(0)!) | 0;
+  return COVER_MEDIA[Math.abs(h) % COVER_MEDIA.length];
+}
+
 /** What the picture model is asked to draw for a story's cover. Plain text: image models take no system prompt. */
 export function coverPrompt(
   story: Pick<Story, 'title' | 'summary' | 'emoji' | 'level'>,
@@ -386,14 +406,19 @@ export function coverPrompt(
 ): string {
   const language = lang(shelf.targetLang).name;
   return [
-    'Paint the cover illustration for a short story.',
+    'Make the cover illustration for a short story, as a working book illustrator would by hand.',
     `The story is written in ${language}. Its title is "${story.title}".`,
     story.summary ? `What it is about: ${story.summary}` : null,
     story.emoji ? `Its central motif is ${story.emoji}.` : null,
-    `Unless the story says otherwise, set it in a place where ${language} is spoken.`,
+    `Unless the story says otherwise, set it in a place where ${language} is spoken, with the everyday details of that place rather than its postcard landmarks.`,
     '',
-    'Style: a calm, painterly illustration with one clear focal point, simple shapes, soft light and a rich palette built around ' +
-      `${LEVEL_PALETTE[story.level]}. Portrait format filled edge to edge: no border, no frame, no book or mock-up.`,
+    `Medium: ${coverMedium(story.title)}. It should look like a scan of the real physical piece, with the small imperfections a human hand and a real process leave.`,
+    `Colour: a limited palette of three or four colours built around ${LEVEL_PALETTE[story.level]}, plus the colour of the paper. Muted, slightly uneven colour, not saturated.`,
+    'Composition: show one specific moment or object from the story, not a generic scene. Put the focal point off-centre, leave generous empty space, and keep shapes simple and stylised. ' +
+      'People, if any, are small, seen from a distance or from behind, and drawn simply. Light comes from one side and is plain daylight, lamplight or dusk, never glowing.',
+    'Avoid the look of digital AI art: no smooth airbrushed gradients, glossy or plastic surfaces, glowing edges, rim light, god rays, lens flare, bokeh, ' +
+      'teal-and-orange grading, hyper-detailed textures, perfect symmetry, a dead-centre subject or epic fantasy-poster drama.',
+    'Portrait format filled edge to edge: no border, no frame, no book or mock-up.',
     'Keep the bottom third simple and fairly dark, because the title is printed over it.',
     'Absolutely no text of any kind in the picture: no letters, words, numbers, signs, logos or signatures.',
     'Suitable for a general audience.',
