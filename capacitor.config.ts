@@ -5,7 +5,7 @@ const config: CapacitorConfig = {
   appName: 'Storyteller',
   webDir: 'dist',
   android: {
-    backgroundColor: '#0E0E12',
+    backgroundColor: '#0E0C0A',
   },
 };
 

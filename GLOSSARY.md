@@ -14,6 +14,8 @@ The words this codebase uses for its domain. Code, tests and reviews should use 
 
 **Reading**: where the reader stands with a ready story: *new* (unread), *read* (read once or a few times, with more to get from it) or *completed* (they got everything out of it). Reaching the end makes a story read; completed is only ever chosen by the reader, at the end of the story or from the shelf.
 
+**Reading streak**: the number of days in a row, ending today or yesterday, on which the reader reached the end of at least one story (rereading counts). Days follow the device's local midnight; the run breaks after a whole day without a story (`src/lib/streak.ts`).
+
 **Quiz**: comprehension questions about a ready story, in the language being learned with a translation, each with a short model answer. Written by one model call only when the reader asks, at the end of the story; not a stage. The reader answers on their own and judges themselves; the app grades nothing and keeps no answers.
 
 **Library**: all shelves, stories and settings on this device, together with the story queue (`src/lib/library.ts`). Storage and the model caller are adapters passed in.

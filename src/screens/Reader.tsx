@@ -4,11 +4,14 @@ import { LENGTH_INFO, nextLevel, pick } from '../lib/catalog';
 import { lang } from '../lib/languages';
 import { openOverlay } from '../lib/overlays';
 import { useStore } from '../lib/store';
+import { streakOf } from '../lib/streak';
 import { CheckReport } from './reader/CheckReport';
 import { GlossCard, type Selection } from './reader/GlossCard';
 import { placeCard } from './reader/placeCard';
 import { QuizCard } from './reader/QuizCard';
+import { usePageTone } from './reader/usePageTone';
 import { useWordGestures, type WordAt } from './reader/useWordGestures';
+import { nextTone, toneInfo } from '../lib/pageTone';
 import type { Sentence, Story, TopicSpec } from '../lib/types';
 import { go, href } from '../router';
 
@@ -87,6 +90,9 @@ export function Reader({ storyId }: { storyId: string }) {
   const story = useStore((s) => s.stories[storyId]);
   const shelf = useStore((s) => s.shelves.find((x) => x.id === story?.shelfId));
   const textScale = useStore((s) => s.settings.textScale);
+  const pageTone = useStore((s) => s.settings.pageTone);
+  const readingDays = useStore((s) => s.settings.readingDays);
+  const allStories = useStore((s) => s.stories);
   const interests = useStore((s) => s.settings.interests);
   const updateSettings = useStore((s) => s.updateSettings);
   const markRead = useStore((s) => s.markRead);
@@ -98,6 +104,7 @@ export function Reader({ storyId }: { storyId: string }) {
   const cardRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const narrow = useNarrowScreen();
+  usePageTone(pageTone);
   const sheet = narrow && selection?.mode === 'detail';
 
   // The phone sheet slides away before it unmounts; the short card and the desktop card close at once.
@@ -247,6 +254,11 @@ export function Reader({ storyId }: { storyId: string }) {
   const setScale = (delta: number) =>
     updateSettings({ textScale: Math.min(1.5, Math.max(0.85, Math.round((textScale + delta) * 100) / 100)) });
 
+  const tone = toneInfo(pageTone);
+  const toneAfter = toneInfo(nextTone(pageTone));
+
+  const streak = streakOf(readingDays ?? [], Object.values(allStories), Date.now());
+
   const up = nextLevel(story.level);
   const another = (level: Story['level']) => {
     const topic: TopicSpec = interests.length > 0 ? { kind: 'interest', text: pick(interests) } : { kind: 'surprise' };
@@ -262,7 +274,16 @@ export function Reader({ storyId }: { storyId: string }) {
           <Icon name="back" />
         </a>
         <span className="reader-bar-title">{target.native}</span>
-        <div className="text-size" role="group" aria-label="Text size">
+        <div className="text-size" role="group" aria-label="Page colour and text size">
+          <button
+            type="button"
+            className="tone-btn"
+            onClick={() => updateSettings({ pageTone: toneAfter.id })}
+            aria-label={`Page colour: ${tone.label}. Switch to ${toneAfter.label}`}
+            title={`Page colour: ${tone.label}`}
+          >
+            <span className={`tone-swatch ${tone.id}`} aria-hidden="true" />
+          </button>
           <button type="button" onClick={() => setScale(-0.1)} disabled={textScale <= 0.85} aria-label="Smaller text">
             A
           </button>
@@ -326,6 +347,12 @@ export function Reader({ storyId }: { storyId: string }) {
         <div className="card finish-card">
           <span className="big-emoji" aria-hidden="true">🎉</span>
           <h2>You finished the story</h2>
+          {streak.readToday && streak.days > 0 && (
+            <p className="finish-streak">
+              <Icon name="flame" size={18} filled />
+              {streak.days === 1 ? 'Day one of a new reading streak.' : `That's ${streak.days} days in a row.`}
+            </p>
+          )}
           <p className="finish-ask">Is there more to get from it?</p>
           <ReadingPicker story={story} choices={['read', 'completed']} />
           <div className="finish-actions">

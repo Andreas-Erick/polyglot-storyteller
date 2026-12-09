@@ -1,3 +1,4 @@
+import { addReadingDay, dayKey } from './streak';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import { asStoryError, type AiCaller, type StoryError } from './ai/caller';
 import { keyOf, PROVIDERS, providerOf, starterTopics, topicLabel, type Provider } from './catalog';
@@ -92,7 +93,7 @@ export interface LibraryState {
   requestStory: (shelfId: string, options: { level: Level; length: StoryLength; topic: TopicSpec }) => string | null;
   resumeStory: (storyId: string) => void;
   deleteStory: (storyId: string) => void;
-  /** Marks a finished story read, unless it already is. Called when the reader reaches the end. */
+  /** Called when the reader reaches the end of a story: marks it read (unless it already is) and counts today toward the streak. */
   markRead: (storyId: string) => void;
   /** Sets where the reader stands with a finished story, as they chose it. */
   setReading: (storyId: string, reading: Reading) => void;
@@ -452,8 +453,12 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
 
       markRead: (storyId) => {
         const story = get().stories[storyId];
-        if (!story || story.readAt) return;
-        putStory({ ...story, readAt: Date.now() });
+        if (!story) return;
+        const now = Date.now();
+        // Rereading counts toward the streak too, so the day is recorded even for a story read before.
+        const days = get().settings.readingDays ?? [];
+        if (!days.includes(dayKey(now))) get().updateSettings({ readingDays: addReadingDay(days, now) });
+        if (!story.readAt) putStory({ ...story, readAt: now });
       },
 
       setReading: (storyId, reading) => {

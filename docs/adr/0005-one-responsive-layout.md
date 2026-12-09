@@ -24,7 +24,8 @@ real pointer, so tablets behave like touch devices.
 - **Separate phone and desktop screens.** Two layouts to keep in step for
   every feature.
 - **A light theme as well.** A second palette to maintain; the dark reading
-  room is the identity. The reader's text size stays adjustable.
+  room is the identity. The reader's text size stays adjustable. (The reader
+  alone later gained Sepia and Paper pages: see [0006](0006-reader-page-tones.md).)
 
 ## Consequences
 

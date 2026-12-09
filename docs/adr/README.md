@@ -10,3 +10,4 @@ what was rejected, and what it costs.
 | [0003](0003-providers-behind-one-structured-call.md) | Providers behind one structured call |
 | [0004](0004-tabs-coordinate-with-locks-and-broadcast.md) | Tabs coordinate with Web Locks and BroadcastChannel |
 | [0005](0005-one-responsive-layout.md) | One responsive layout for phone, tablet and desktop |
+| [0006](0006-reader-page-tones.md) | Reader page tones: Night, Sepia and Paper |

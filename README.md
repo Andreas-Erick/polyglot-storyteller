@@ -29,6 +29,9 @@ Claude or Gemini with your own API key; there is no server.
 - **Book covers** in the level's colour, with an emoji the writer picks
   for the story, or a picture painted by Gemini (Settings, "Book
   covers"; uses your Gemini key).
+- **A daily reading streak**: finish a story each day to keep it going.
+- **Night, Sepia or Paper** pages in the reader, with the text size you're
+  comfortable with.
 - **Offline reading** of finished stories, on the web and on Android.
 
 ## Goals and non-goals

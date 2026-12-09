@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AiCaller } from '../src/lib/ai/caller';
 import { createLibrary, storiesWithoutCover, type LibraryDeps, type LibraryStorage, type TabSync, type SyncMessage } from '../src/lib/library';
+import { dayKey } from '../src/lib/streak';
 import type { Shelf, Story } from '../src/lib/types';
 import { defaultQuiz, fakeAi } from './fake-model';
 import { DEFAULTS, memoryStorage } from './memory-storage';
@@ -184,11 +185,15 @@ describe('library', () => {
     lib.getState().markRead(first.id);
     expect(mem.stories.get(first.id)!.readAt).toBeTypeOf('number');
     const firstRead = mem.stories.get(first.id)!.readAt;
+    // Reaching the end counts today toward the reading streak, once, and the setting is saved.
+    expect(lib.getState().settings.readingDays).toEqual([dayKey(Date.now())]);
+    expect(mem.storage.loadSettings().readingDays).toEqual([dayKey(Date.now())]);
 
     // Completed keeps when it was first read; reaching the end again changes nothing.
     lib.getState().setReading(first.id, 'completed');
     lib.getState().markRead(first.id);
     expect(mem.stories.get(first.id)).toMatchObject({ readAt: firstRead, completedAt: expect.any(Number) });
+    expect(lib.getState().settings.readingDays).toHaveLength(1);
     // Stepping back forgets the later mark.
     lib.getState().setReading(first.id, 'read');
     expect(mem.stories.get(first.id)).toMatchObject({ readAt: firstRead, completedAt: undefined });

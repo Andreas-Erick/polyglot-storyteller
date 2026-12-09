@@ -4,6 +4,7 @@ import { coverEmblem } from '../src/lib/catalog';
 import { closeTopOverlay, openOverlay } from '../src/lib/overlays';
 import { beingMade, isUnread, nextToRead, readingOf, overallProgress, shelfSummary, stageText } from '../src/lib/status';
 import type { Story } from '../src/lib/types';
+import { nextTone, PAGE_TONES, toneInfo } from '../src/lib/pageTone';
 import { placeCard } from '../src/screens/reader/placeCard';
 
 function story(over: Partial<Story>): Story {
@@ -112,5 +113,23 @@ describe('coverPrompt', () => {
     expect(prompt).toMatch(/no text/i);
     // Optional lines leave no gaps.
     expect(coverPrompt({ title: 'T', summary: '', level: 'A1' }, { targetLang: 'is' })).not.toMatch(/\n\n\n/);
+  });
+});
+
+describe('page tones', () => {
+  it('steps Night, Sepia, Paper and back to Night', () => {
+    expect(nextTone('night')).toBe('sepia');
+    expect(nextTone('sepia')).toBe('paper');
+    expect(nextTone('paper')).toBe('night');
+  });
+
+  it('treats a missing or unknown saved tone as Night', () => {
+    expect(toneInfo(undefined).id).toBe('night');
+    expect(toneInfo('dusk' as never).id).toBe('night');
+    expect(nextTone(undefined)).toBe('sepia');
+  });
+
+  it('asks for dark system-bar icons only on the light pages', () => {
+    expect(PAGE_TONES.filter((tone) => tone.light).map((tone) => tone.id)).toEqual(['sepia', 'paper']);
   });
 });

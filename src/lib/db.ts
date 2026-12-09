@@ -71,6 +71,8 @@ export const DEFAULT_SETTINGS: Settings = {
   interests: [],
   onboarded: false,
   textScale: 1,
+  pageTone: 'night',
+  readingDays: [],
   coverStyle: 'emoji',
 };
 

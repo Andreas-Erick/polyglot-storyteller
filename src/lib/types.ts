@@ -147,6 +147,9 @@ export type Reading = 'new' | 'read' | 'completed';
 /** What a book cover shows besides its level colour. */
 export type CoverStyle = 'color' | 'emoji' | 'image';
 
+/** The reader's page colour: the app's dark canvas, warm sepia, or light paper. */
+export type PageTone = 'night' | 'sepia' | 'paper';
+
 /** A drawn cover picture, as stored. */
 export interface CoverImage {
   mimeType: string;
@@ -165,6 +168,10 @@ export interface Settings {
   remoteModels: { claude?: { id: string; label: string }[]; gemini?: { id: string; label: string }[] };
   /** Reader text size multiplier. */
   textScale: number;
+  /** Reader page colour. The rest of the app stays on the dark canvas. */
+  pageTone: PageTone;
+  /** Local days (YYYY-MM-DD) on which a story was read to the end, oldest first. Feeds the reading streak. */
+  readingDays: string[];
   /** Colour only, the writer's emoji, or a picture drawn by Gemini. */
   coverStyle: CoverStyle;
 }

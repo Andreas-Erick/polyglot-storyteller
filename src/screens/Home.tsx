@@ -3,6 +3,7 @@ import { LENGTH_INFO, activeKey, PROVIDERS, providerOf } from '../lib/catalog';
 import { lang } from '../lib/languages';
 import { isInProgress, nextToRead, READING_INFO, readingOf, shelfSummary, stageShort } from '../lib/status';
 import { useStore } from '../lib/store';
+import { streakOf } from '../lib/streak';
 import type { Shelf, Story } from '../lib/types';
 import { href } from '../router';
 import { useAppActions } from '../components/AppShell';
@@ -58,6 +59,21 @@ function ShelfRail({ shelf }: { shelf: Shelf }) {
   );
 }
 
+/** The reading streak, once there is one: lit after today's story, a quiet reminder before it. */
+function StreakChip() {
+  const stories = useStore((s) => s.stories);
+  const readingDays = useStore((s) => s.settings.readingDays);
+  const { days, readToday } = streakOf(readingDays ?? [], Object.values(stories), Date.now());
+  if (days === 0) return null;
+  const label = `${days}-day streak`;
+  return (
+    <span className={`p-streak${readToday ? ' lit' : ''}`} title={readToday ? 'You read today' : 'Finish a story today to keep it going'}>
+      <Icon name="flame" size={18} filled={readToday} />
+      {readToday ? label : <>Keep your {label}</>}
+    </span>
+  );
+}
+
 function greeting(): string {
   const hour = new Date().getHours();
   if (hour < 5) return 'Up late?';
@@ -75,6 +91,8 @@ export function Home() {
 
   const next = nextToRead(stories);
   const nextShelf = next && shelves.find((s) => s.id === next.shelfId);
+  // The story's first line, shown on the wide "Up next" card; the title is sentence 0 and is skipped.
+  const opening = next?.sentences.find((sentence) => sentence.p >= 0)?.text;
   const unread = Object.values(stories).filter((s) => s.status === 'ready' && !s.readAt).length;
   const writing = Object.values(stories).filter(isInProgress).length;
 
@@ -93,6 +111,7 @@ export function Home() {
           <img src="./logo.svg" alt="" width="28" height="28" />
           Storyteller
         </span>
+        <StreakChip />
       </header>
 
       <p className="p-kicker">{greeting()}</p>
@@ -142,8 +161,14 @@ export function Home() {
         <a className="p-continue" href={href({ name: 'read', id: next.id })}>
           <Cover story={next} size="sm" showState={false} />
           <span className="p-continue-text">
+            <span className="p-continue-kicker">Up next</span>
             <strong lang={nextShelf.targetLang}>{next.title}</strong>
-            <span>
+            {opening && (
+              <span className="p-continue-line" lang={nextShelf.targetLang}>
+                {opening}
+              </span>
+            )}
+            <span className="p-continue-meta">
               New · {lang(nextShelf.targetLang).name} · {LENGTH_INFO[next.length].label}
             </span>
           </span>

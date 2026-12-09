@@ -42,6 +42,7 @@ const ICONS = {
   // Two upright books and one leaning against them.
   library: 'M4.5 4h3.5v16H4.5zM10 4h3.5v16H10zM15.6 5.4l3.2-.9 3.4 14.7-3.2.9z',
   play: 'M8 5.5v13l10.5-6.5z',
+  flame: 'M12 3c.7 3.3 4.8 5.1 4.8 9.8a4.8 4.8 0 01-9.6 0c0-2.5 1.5-3.6 1.7-5.9 1.7.9 2.6 2.5 2.6 4.2 1-1.8 1.3-4.8.5-8.1z',
   dots: 'M5 12h.01M12 12h.01M19 12h.01',
   refresh: 'M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5',
   // An open book, for a story that has been read.
