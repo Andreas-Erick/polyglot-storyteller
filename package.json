@@ -1,7 +1,7 @@
 {
   "name": "polyglot-storyteller",
   "private": true,
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Graded short stories in the language you're learning, with every word translated. Web app (PWA) and Android app; bring your own Claude or Gemini API key.",
   "license": "MIT",
   "repository": {
