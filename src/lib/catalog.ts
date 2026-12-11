@@ -173,6 +173,11 @@ export function starterTopics(level: Level, interests: string[]): TopicSpec[] {
   return topics;
 }
 
+/** The topic of a story asked for in one tap (another one, or one level up): one of the reader's interests, else a surprise. */
+export function followUpTopic(interests: string[]): TopicSpec {
+  return interests.length > 0 ? { kind: 'interest', text: pick(interests) } : { kind: 'surprise' };
+}
+
 export function pick<T>(items: T[]): T {
   return items[Math.floor(Math.random() * items.length)];
 }

@@ -1,7 +1,8 @@
 import { addReadingDay, dayKey } from './streak';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
-import { asStoryError, type AiCaller, type StoryError } from './ai/caller';
-import { keyOf, PROVIDERS, providerOf, starterTopics, topicLabel, type Provider } from './catalog';
+import { asStoryError, StoryError, type AiCaller } from './ai/caller';
+import type { ProviderApi } from './ai/providers';
+import { KEY_FIELD, keyOf, modelChoices, PROVIDERS, providerOf, starterTopics, topicLabel, type Provider } from './catalog';
 import { clearLog, log, serializeError, type LogFields } from './log';
 import { IN_PROGRESS, otherStoriesOnShelf } from './status';
 import type { CoverImage, Level, Reading, Settings, Shelf, Story, StoryLength, TopicSpec } from './types';
@@ -70,8 +71,11 @@ const ALONE: TabSync = {
 
 export interface LibraryDeps {
   storage: LibraryStorage;
-  /** The model caller for a provider, key and model. The app loads that provider's code here, only once a story is actually made. */
-  connect: (provider: Provider, apiKey: string, model: string) => Promise<AiCaller>;
+  /**
+   * What the library can do with each provider: connect a model caller, check a key, list its models. The app passes
+   * the registry in ai/providers.ts, which loads a provider's code only when it is first used; tests pass fakes.
+   */
+  providers: Record<Provider, ProviderApi>;
   /** Draws a cover picture with a Gemini key. Without it, covers never get pictures. */
   drawCover?: (geminiKey: string, prompt: string, signal: AbortSignal) => Promise<CoverImage>;
   /** Stories made at the same time. Kept low to stay inside API rate limits. */
@@ -99,6 +103,13 @@ export interface LibraryState {
   setReading: (storyId: string, reading: Reading) => void;
   /** Writes comprehension questions for a finished story with the selected model, replacing any it had. */
   makeQuiz: (storyId: string) => void;
+  /** Checks the key with the provider and saves it. Rejects with a StoryError written for the reader when it does not work. */
+  saveApiKey: (provider: Provider, key: string) => Promise<void>;
+  /**
+   * Asks the provider which models the saved key can use now and keeps the list, so new models can be picked and
+   * retired ones are marked. Resolves with how many models are new and how many are no longer offered.
+   */
+  refreshModels: (provider: Provider) => Promise<{ added: number; gone: number }>;
   /** Draws pictures for finished stories that have none (or whose picture failed), one at a time. */
   drawMissingCovers: () => void;
   loadCover: (storyId: string) => Promise<CoverImage | undefined>;
@@ -127,17 +138,84 @@ function newId(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export function createLibrary({ storage, connect, drawCover, concurrency = 2, sync = ALONE }: LibraryDeps): Library {
-  // The story queue belongs to this library, not to the module, so each library (and each test) has its own.
-  const queue: string[] = [];
-  const controllers = new Map<string, AbortController>();
-  let running = 0;
-  // Cover pictures have their own queue, drawn one at a time.
-  const coverQueue: string[] = [];
-  const coverControllers = new Map<string, AbortController>();
-  let drawing = false;
-  // Questions being written, by story.
-  const quizControllers = new Map<string, AbortController>();
+/**
+ * Background work kept per story: jobs wait in the order they were added, at most `limit` run at once, and each
+ * gets an AbortSignal. Cancelling a story aborts its running job and drops its waiting ones, so every kind of work
+ * (making a story, drawing its cover, writing its questions) is cancelled the same way.
+ */
+interface Jobs {
+  add(storyId: string, run: (signal: AbortSignal) => Promise<void>): void;
+  /** True while a job for the story waits or runs. */
+  has(storyId: string): boolean;
+  running(storyId: string): boolean;
+  cancel(storyId: string): void;
+  cancelAll(): void;
+}
+
+function jobs(limit = Number.POSITIVE_INFINITY): Jobs {
+  const waiting: { storyId: string; run: (signal: AbortSignal) => Promise<void> }[] = [];
+  const active = new Map<string, AbortController>();
+  let count = 0;
+  const pump = () => {
+    while (count < limit && waiting.length > 0) {
+      const { storyId, run } = waiting.shift()!;
+      const controller = new AbortController();
+      active.set(storyId, controller);
+      count++;
+      // A job reports its own failures; the runner only keeps count. An aborted job still holds its place until it
+      // has stopped, so the limit is never exceeded.
+      void run(controller.signal)
+        .catch((error: unknown) => log.error('job.unhandled', error, { storyId }))
+        .finally(() => {
+          count--;
+          if (active.get(storyId) === controller) active.delete(storyId);
+          pump();
+        });
+    }
+  };
+  return {
+    add(storyId, run) {
+      waiting.push({ storyId, run });
+      pump();
+    },
+    has: (storyId) => active.has(storyId) || waiting.some((job) => job.storyId === storyId),
+    running: (storyId) => active.has(storyId),
+    cancel(storyId) {
+      active.get(storyId)?.abort();
+      for (let i = waiting.length - 1; i >= 0; i--) if (waiting[i].storyId === storyId) waiting.splice(i, 1);
+    },
+    cancelAll() {
+      waiting.length = 0;
+      for (const controller of active.values()) controller.abort();
+    },
+  };
+}
+
+/**
+ * A story as it should be after the app closed while work on it was under way: the story is marked stopped (it
+ * resumes where it left off), its picture is forgotten (Settings offers to draw it again), and its questions go back
+ * to the ones it had (the reader can ask again). Returns the same object when nothing was under way.
+ */
+export function recoverInterrupted(story: Story): Story {
+  let recovered = story;
+  if (IN_PROGRESS.has(recovered.status)) {
+    recovered = { ...recovered, status: 'failed', progress: undefined, error: 'Stopped before it was finished. Resume to continue where it left off.' };
+  }
+  if (recovered.cover?.state === 'drawing') recovered = { ...recovered, cover: undefined };
+  if (recovered.quiz?.state === 'making') {
+    const { questions } = recovered.quiz;
+    recovered = { ...recovered, quiz: questions.length > 0 ? { state: 'ready', questions } : undefined };
+  }
+  return recovered;
+}
+
+export function createLibrary({ storage, providers, drawCover, concurrency = 2, sync = ALONE }: LibraryDeps): Library {
+  // The queues belong to this library, not to the module, so each library (and each test) has its own.
+  const making = jobs(concurrency);
+  // Cover pictures are drawn one at a time, beside the stories.
+  const covers = jobs(1);
+  const quizzes = jobs();
+  const allJobs = [making, covers, quizzes];
 
   return create<LibraryState>((set, get) => {
     /** Runs a storage write without waiting for it. A write that fails is logged: the change then lives in memory only. */
@@ -161,13 +239,26 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
       return Boolean(drawCover) && coverStyle === 'image' && geminiKey !== '';
     };
 
-    const drawOne = async (storyId: string) => {
+    /** Why a model cannot be used now, as an error for the reader: its provider's key is missing. */
+    const missingKey = (model: string, then: string): StoryError | undefined => {
+      const provider = providerOf(model);
+      if (keyOf(get().settings, provider)) return undefined;
+      return new StoryError('setup', `Add your ${PROVIDERS[provider].name} API key in Settings, then ${then}.`);
+    };
+
+    /** The model caller for a model, with the key of the provider that runs it. */
+    const callerFor = async (model: string, then: string): Promise<AiCaller> => {
+      const missing = missingKey(model, then);
+      if (missing) throw missing;
+      const provider = providerOf(model);
+      return providers[provider].connect(keyOf(get().settings, provider), model);
+    };
+
+    const drawOne = async (storyId: string, signal: AbortSignal) => {
       const { settings, stories, shelves } = get();
       const story = stories[storyId];
       const shelf = shelves.find((s) => s.id === story?.shelfId);
       if (!drawCover || !story || !shelf || !story.title || story.cover?.state === 'ready' || !picturesOn()) return;
-      const controller = new AbortController();
-      coverControllers.set(storyId, controller);
       putStory({ ...story, cover: { state: 'drawing' } });
       const finish = (cover: Story['cover']) => {
         const latest = get().stories[storyId];
@@ -175,45 +266,25 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
       };
       try {
         const { coverPrompt } = await import('./ai/prompts');
-        const image = await drawCover(settings.geminiKey, coverPrompt(story, shelf), controller.signal);
-        if (controller.signal.aborted || !get().stories[storyId]) return;
+        const image = await drawCover(settings.geminiKey, coverPrompt(story, shelf), signal);
+        if (signal.aborted || !get().stories[storyId]) return;
         await storage.saveCover(storyId, image);
         finish({ state: 'ready' });
       } catch (error) {
         const failure = asStoryError(error);
-        if (failure.kind === 'aborted' || controller.signal.aborted) return;
+        if (failure.kind === 'aborted' || signal.aborted) return;
         logFailure('cover.failed', failure, { storyId });
         finish({ state: 'failed', error: failure.message });
-      } finally {
-        coverControllers.delete(storyId);
-      }
-    };
-
-    const pumpCovers = async () => {
-      if (drawing) return;
-      drawing = true;
-      try {
-        while (coverQueue.length > 0) await drawOne(coverQueue.shift()!);
-      } finally {
-        drawing = false;
       }
     };
 
     const requestCover = (storyId: string) => {
-      if (coverQueue.includes(storyId) || coverControllers.has(storyId)) return;
-      coverQueue.push(storyId);
-      void pumpCovers();
+      if (!covers.has(storyId)) covers.add(storyId, (signal) => drawOne(storyId, signal));
     };
 
-    /** Removes a story from this tab: cancels it if it is being made here, and drops it from the queue. */
+    /** Removes a story from this tab: cancels everything under way for it here, waiting or running. */
     const forgetStory = (storyId: string) => {
-      controllers.get(storyId)?.abort();
-      coverControllers.get(storyId)?.abort();
-      quizControllers.get(storyId)?.abort();
-      const index = queue.indexOf(storyId);
-      if (index >= 0) queue.splice(index, 1);
-      const coverIndex = coverQueue.indexOf(storyId);
-      if (coverIndex >= 0) coverQueue.splice(coverIndex, 1);
+      for (const queue of allJobs) queue.cancel(storyId);
       set((state) => {
         const stories = { ...state.stories };
         delete stories[storyId];
@@ -221,33 +292,11 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
       });
     };
 
-    const pump = () => {
-      while (running < concurrency && queue.length > 0) {
-        const id = queue.shift()!;
-        const story = get().stories[id];
-        if (!story) continue;
-        running++;
-        void make(story).finally(() => {
-          running--;
-          controllers.delete(id);
-          pump();
-        });
-      }
-    };
-
-    const make = async (story: Story) => {
-      const { settings, shelves, stories } = get();
-      const shelf = shelves.find((s) => s.id === story.shelfId);
-      if (!shelf) return;
-      const provider = providerOf(story.model);
-      const apiKey = keyOf(settings, provider);
-      if (!apiKey) {
-        log.warn('story.failed', { storyId: story.id, model: story.model, reason: 'no_api_key' });
-        putStory({ ...story, status: 'failed', error: `Add your ${PROVIDERS[provider].name} API key in Settings, then resume.` });
-        return;
-      }
-      const controller = new AbortController();
-      controllers.set(story.id, controller);
+    const make = async (storyId: string, signal: AbortSignal) => {
+      const { shelves, stories } = get();
+      const story = stories[storyId];
+      const shelf = shelves.find((s) => s.id === story?.shelfId);
+      if (!story || !shelf) return;
       const started = Date.now();
       try {
         // Other tabs see the lock, so they leave this story alone while it is being made here.
@@ -257,13 +306,13 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
           await runPipeline(story, {
             shelf,
             existing: otherStoriesOnShelf(stories, story),
-            ai: await connect(provider, apiKey, story.model),
+            ai: await callerFor(story.model, 'resume'),
             onUpdate: (update) => {
               putStory(update);
               // Once the story has a title there is something to draw. Only once: a failed picture waits for Settings.
               if (update.title && !get().stories[update.id]?.cover && picturesOn()) requestCover(update.id);
             },
-            signal: controller.signal,
+            signal,
           });
         });
         const done = get().stories[story.id];
@@ -302,8 +351,7 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
       set((state) => ({ stories: { ...state.stories, [story.id]: story } }));
       persist('saveStory', story.id, storage.saveStory(story));
       sync.publish({ type: 'story', story });
-      queue.push(story.id);
-      pump();
+      making.add(story.id, (signal) => make(story.id, signal));
     };
 
     // What the other tabs change, this tab shows. Their changes are already saved, so nothing is saved again here.
@@ -311,7 +359,7 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
       switch (message.type) {
         case 'story':
           // This tab's own copy is the true one for a story it is making.
-          if (!controllers.has(message.story.id)) set((state) => ({ stories: { ...state.stories, [message.story.id]: message.story } }));
+          if (!making.running(message.story.id)) set((state) => ({ stories: { ...state.stories, [message.story.id]: message.story } }));
           break;
         case 'story-deleted':
           forgetStory(message.id);
@@ -330,9 +378,7 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
           set({ settings: message.settings });
           break;
         case 'erased':
-          for (const controller of [...controllers.values(), ...coverControllers.values(), ...quizControllers.values()]) controller.abort();
-          queue.length = 0;
-          coverQueue.length = 0;
+          for (const queue of allJobs) queue.cancelAll();
           set({ shelves: [], stories: {}, settings: storage.loadSettings() });
           break;
       }
@@ -356,23 +402,9 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
         const elsewhere = await sync.beingMadeElsewhere();
         const stories: Record<string, Story> = {};
         for (const loaded of list) {
-          let story = loaded;
-          if (IN_PROGRESS.has(story.status) && !elsewhere.has(story.id)) {
-            // The app was closed while this story was being made.
-            story = { ...story, status: 'failed', progress: undefined, error: 'Stopped before it was finished. Resume to continue where it left off.' };
-            persist('saveStory', story.id, storage.saveStory(story));
-          }
-          if (story.cover?.state === 'drawing' && !elsewhere.has(story.id)) {
-            // The app was closed while its picture was being drawn; Settings offers to draw it again.
-            story = { ...story, cover: undefined };
-            persist('saveStory', story.id, storage.saveStory(story));
-          }
-          if (story.quiz?.state === 'making' && !elsewhere.has(story.id)) {
-            // The app was closed while questions were being written; the reader can ask again.
-            const { questions } = story.quiz;
-            story = { ...story, quiz: questions.length > 0 ? { state: 'ready', questions } : undefined };
-            persist('saveStory', story.id, storage.saveStory(story));
-          }
+          // Work another tab is still doing on a story is left to that tab.
+          const story = elsewhere.has(loaded.id) ? loaded : recoverInterrupted(loaded);
+          if (story !== loaded) persist('saveStory', story.id, storage.saveStory(story));
           stories[story.id] = story;
         }
         set({ shelves: [...shelves].sort((a, b) => a.createdAt - b.createdAt), stories, ready: true });
@@ -476,9 +508,8 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
         const { settings, stories, shelves } = get();
         const story = stories[storyId];
         const shelf = shelves.find((s) => s.id === story?.shelfId);
-        if (!story || !shelf || story.status !== 'ready' || quizControllers.has(storyId)) return;
-        const provider = providerOf(settings.model);
-        const apiKey = keyOf(settings, provider);
+        if (!story || !shelf || story.status !== 'ready' || quizzes.has(storyId)) return;
+        const { model } = settings;
         // Questions it already had stay until new ones arrive, and stay if writing new ones fails.
         const previous = story.quiz?.questions ?? [];
         const finish = (quiz: Story['quiz'], usage?: Story['usage']) => {
@@ -487,29 +518,48 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
           const total = usage ? { input: latest.usage.input + usage.input, output: latest.usage.output + usage.output } : latest.usage;
           putStory({ ...latest, quiz, usage: total });
         };
-        if (!apiKey) {
-          finish({ state: 'failed', questions: previous, error: `Add your ${PROVIDERS[provider].name} API key in Settings, then try again.` });
+        const missing = missingKey(model, 'try again');
+        if (missing) {
+          finish({ state: 'failed', questions: previous, error: missing.message });
           return;
         }
-        const controller = new AbortController();
-        quizControllers.set(storyId, controller);
         putStory({ ...story, quiz: { state: 'making', questions: previous } });
-        void sync
-          .making(storyId, async () => {
-            const { writeQuiz } = await import('./ai/quiz');
-            const ai = await connect(provider, apiKey, settings.model);
-            return writeQuiz(story, shelf, ai, controller.signal);
-          })
-          .then(({ questions, usage }) => {
-            if (!controller.signal.aborted) finish({ state: 'ready', questions }, usage);
-          })
-          .catch((error: unknown) => {
+        quizzes.add(storyId, async (signal) => {
+          try {
+            const { questions, usage } = await sync.making(storyId, async () => {
+              const { writeQuiz } = await import('./ai/quiz');
+              return writeQuiz(story, shelf, await callerFor(model, 'try again'), signal);
+            });
+            if (!signal.aborted) finish({ state: 'ready', questions }, usage);
+          } catch (error) {
             const failure = asStoryError(error);
-            if (failure.kind === 'aborted' || controller.signal.aborted) return;
-            logFailure('quiz.failed', failure, { storyId, model: settings.model });
+            if (failure.kind === 'aborted' || signal.aborted) return;
+            logFailure('quiz.failed', failure, { storyId, model });
             finish({ state: 'failed', questions: previous, error: failure.message });
-          })
-          .finally(() => quizControllers.delete(storyId));
+          }
+        });
+      },
+
+      saveApiKey: async (provider, key) => {
+        const trimmed = key.trim();
+        if (!trimmed) throw new StoryError('setup', 'Paste your API key first.');
+        // Checked against a model of this provider: the selected one, or the provider's default.
+        const { model } = get().settings;
+        await providers[provider].verify(trimmed, providerOf(model) === provider ? model : PROVIDERS[provider].defaultModel);
+        get().updateSettings({ [KEY_FIELD[provider]]: trimmed });
+      },
+
+      refreshModels: async (provider) => {
+        const { name } = PROVIDERS[provider];
+        const key = keyOf(get().settings, provider);
+        if (!key) throw new StoryError('setup', `Add a ${name} key first.`);
+        const before = new Set(modelChoices(provider, get().settings.remoteModels[provider]).map((m) => m.id));
+        const remote = await providers[provider].listModels(key);
+        if (remote.length === 0) throw new StoryError('api', `${name} reported no models for this key.`);
+        // Read the settings again: they may have changed while the request was out.
+        get().updateSettings({ remoteModels: { ...get().settings.remoteModels, [provider]: remote } });
+        const after = modelChoices(provider, remote);
+        return { added: after.filter((m) => !before.has(m.id)).length, gone: after.filter((m) => m.status === 'gone').length };
       },
 
       drawMissingCovers: () => {
@@ -520,9 +570,7 @@ export function createLibrary({ storage, connect, drawCover, concurrency = 2, sy
       loadCover: (storyId) => storage.loadCover(storyId),
 
       eraseEverything: async () => {
-        for (const controller of [...controllers.values(), ...coverControllers.values(), ...quizControllers.values()]) controller.abort();
-        queue.length = 0;
-        coverQueue.length = 0;
+        for (const queue of allJobs) queue.cancelAll();
         // Empty the library in memory first: a reply still in flight then finds no story to save,
         // so nothing can be written back while storage is being cleared.
         set({ shelves: [], stories: {} });

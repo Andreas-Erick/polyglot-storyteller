@@ -1,5 +1,5 @@
 import { tokenize, wordIndexes } from '../tokenize';
-import type { GlossReport, ReviewIssue, Sentence, Shelf, Story, Token, Usage, WordGloss } from '../types';
+import { COUNTED_STAGES, STAGES, type GlossReport, type ReviewIssue, type Sentence, type Shelf, type Stage, type Story, type Token, type Usage, type WordGloss } from '../types';
 import { StoryError, type AiCaller } from './caller';
 import {
   authorPrompt,
@@ -80,6 +80,20 @@ function wordCount(tokens: Token[]): number {
   return wordIndexes(tokens).length;
 }
 
+/** One stage: whether the story still needs it, and the work. Each stage saves its result on the story. */
+interface Step {
+  needed: (story: Story) => boolean;
+  run: (story: Story, ctx: PipelineContext, update: () => void) => Promise<void>;
+}
+
+/** What each stage does. The order they run in is STAGES (types.ts). */
+const STEPS: Record<Stage, Step> = {
+  writing: { needed: (story) => story.sentences.length === 0, run: (story, ctx) => write(story, ctx) },
+  proofreading: { needed: (story) => !story.review, run: (story, ctx, update) => proofread(story, ctx, update) },
+  glossing: { needed: (story) => story.sentences.some((s) => !s.tokens), run: (story, ctx, update) => gloss(story, ctx, update) },
+  checking: { needed: (story) => story.sentences.some((s) => !s.checked), run: (story, ctx, update) => checkGlosses(story, ctx, update) },
+};
+
 /**
  * Takes a story from wherever it stopped to "ready".
  *
@@ -99,32 +113,13 @@ export async function runPipeline(input: Story, ctx: PipelineContext): Promise<S
   try {
     story.error = undefined;
 
-    if (story.sentences.length === 0) {
-      story.status = 'writing';
-      story.progress = undefined;
+    for (const stage of STAGES) {
+      const step = STEPS[stage];
+      if (!step.needed(story)) continue;
+      story.status = stage;
+      story.progress = COUNTED_STAGES.has(stage) ? 0 : undefined;
       update();
-      await write(story, ctx);
-    }
-
-    if (!story.review) {
-      story.status = 'proofreading';
-      story.progress = undefined;
-      update();
-      await proofread(story, ctx, update);
-    }
-
-    if (story.sentences.some((s) => !s.tokens)) {
-      story.status = 'glossing';
-      story.progress = 0;
-      update();
-      await gloss(story, ctx, update);
-    }
-
-    if (story.sentences.some((s) => !s.checked)) {
-      story.status = 'checking';
-      story.progress = 0;
-      update();
-      await checkGlosses(story, ctx, update);
+      await step.run(story, ctx, update);
     }
 
     if (aborted()) throw new StoryError('aborted', 'Cancelled.');

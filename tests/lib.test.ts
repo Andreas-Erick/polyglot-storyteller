@@ -3,7 +3,7 @@ import { dictionaryLink } from '../src/lib/dictionary';
 import { tokenize, wordIndexes } from '../src/lib/tokenize';
 import { chunkByWords } from '../src/lib/ai/pipeline';
 import { authorPrompt, numberedText, plainStory, quizPrompt } from '../src/lib/ai/prompts';
-import { activeKey, estimateCost, modelChoices, modelInfo, MODELS, PROVIDERS, providerOf, starterTopics } from '../src/lib/catalog';
+import { activeKey, estimateCost, followUpTopic, modelChoices, modelInfo, MODELS, PROVIDERS, providerOf, starterTopics } from '../src/lib/catalog';
 
 describe('tokenize', () => {
   it('rebuilds the sentence exactly from its tokens', () => {
@@ -151,6 +151,14 @@ describe('starterTopics', () => {
     expect(withInterests).toHaveLength(3);
     expect(withInterests[2]).toEqual({ kind: 'interest', text: 'Sailing' });
     expect(starterTopics('B2', []).every((t) => t.kind === 'preset')).toBe(true);
+  });
+});
+
+describe('followUpTopic', () => {
+  it('takes one of the interests, or a surprise without any', () => {
+    expect(followUpTopic(['Sailing'])).toEqual({ kind: 'interest', text: 'Sailing' });
+    expect(['Sailing', 'Chess']).toContain((followUpTopic(['Sailing', 'Chess']) as { text: string }).text);
+    expect(followUpTopic([])).toEqual({ kind: 'surprise' });
   });
 });
 

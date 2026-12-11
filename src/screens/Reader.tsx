@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { Icon, LevelChip, ReadingPicker, Screen } from '../components/parts';
-import { LENGTH_INFO, nextLevel, pick } from '../lib/catalog';
+import { followUpTopic, LENGTH_INFO, nextLevel } from '../lib/catalog';
 import { lang } from '../lib/languages';
 import { openOverlay } from '../lib/overlays';
 import { useStore } from '../lib/store';
@@ -12,7 +12,7 @@ import { QuizCard } from './reader/QuizCard';
 import { usePageTone } from './reader/usePageTone';
 import { useWordGestures, type WordAt } from './reader/useWordGestures';
 import { nextTone, toneInfo } from '../lib/pageTone';
-import type { Sentence, Story, TopicSpec } from '../lib/types';
+import type { Sentence, Story } from '../lib/types';
 import { go, href } from '../router';
 
 const NO_SPACE_LANGUAGES = new Set(['ja', 'zh', 'th']);
@@ -261,8 +261,7 @@ export function Reader({ storyId }: { storyId: string }) {
 
   const up = nextLevel(story.level);
   const another = (level: Story['level']) => {
-    const topic: TopicSpec = interests.length > 0 ? { kind: 'interest', text: pick(interests) } : { kind: 'surprise' };
-    requestStory(shelf.id, { level, length: level === story.level ? story.length : 'short', topic });
+    requestStory(shelf.id, { level, length: level === story.level ? story.length : 'short', topic: followUpTopic(interests) });
     go({ name: 'shelf', id: shelf.id });
   };
 

@@ -55,14 +55,15 @@ export interface Sentence {
   flag?: string;
 }
 
-export type StoryStatus =
-  | 'queued'
-  | 'writing'
-  | 'proofreading'
-  | 'glossing'
-  | 'checking'
-  | 'ready'
-  | 'failed';
+/** The four model passes a story goes through, in the order they run (docs/adr/0002). */
+export const STAGES = ['writing', 'proofreading', 'glossing', 'checking'] as const;
+export type Stage = (typeof STAGES)[number];
+
+/** Stages that work through the story in chunks and report how far along they are (Story.progress). */
+export const COUNTED_STAGES: ReadonlySet<Stage> = new Set(['glossing', 'checking']);
+
+/** Where a story is: waiting to start, in one of the stages, finished, or stopped. */
+export type StoryStatus = 'queued' | Stage | 'ready' | 'failed';
 
 export interface ReviewIssue {
   n: number;

@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { ConfirmButton, Cover, Icon, LevelPills, READING_ICON, ReadingPicker, Sheet, StageMeter } from '../components/parts';
-import { LENGTH_INFO, LEVEL_INFO, nextLevel, pick, activeKey, PROVIDERS, providerOf } from '../lib/catalog';
+import { LENGTH_INFO, LEVEL_INFO, nextLevel, followUpTopic, activeKey, PROVIDERS, providerOf } from '../lib/catalog';
 import { lang } from '../lib/languages';
 import { isInProgress, isUnread, READING_INFO, readingOf, shelfSummary } from '../lib/status';
 import { useStore } from '../lib/store';
-import type { Story, TopicSpec } from '../lib/types';
+import type { Story } from '../lib/types';
 import { go, href } from '../router';
 
 type Filter = 'all' | 'new' | 'read' | 'completed';
@@ -129,8 +129,7 @@ export function ShelfScreen({ shelfId }: { shelfId: string }) {
   const up = nextLevel(shelf.level);
   const tryNext = () => {
     if (!up) return;
-    const topic: TopicSpec = interests.length > 0 ? { kind: 'interest', text: pick(interests) } : { kind: 'surprise' };
-    requestStory(shelf.id, { level: up, length: 'short', topic });
+    requestStory(shelf.id, { level: up, length: 'short', topic: followUpTopic(interests) });
   };
   const tabs: { id: Filter; label: string; count: number }[] = [
     { id: 'all', label: 'All', count: list.length },

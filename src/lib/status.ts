@@ -1,4 +1,4 @@
-import type { Reading, Story, StoryStatus } from './types';
+import { COUNTED_STAGES, STAGES, type Reading, type Stage, type Story, type StoryStatus } from './types';
 
 /**
  * What a story's status means to the reader: whether it is still being made, whether it is waiting to be
@@ -6,7 +6,7 @@ import type { Reading, Story, StoryStatus } from './types';
  */
 
 /** Statuses of a story that is still being made. */
-export const IN_PROGRESS: ReadonlySet<StoryStatus> = new Set(['queued', 'writing', 'proofreading', 'glossing', 'checking']);
+export const IN_PROGRESS: ReadonlySet<StoryStatus> = new Set(['queued', ...STAGES]);
 
 export const isInProgress = (story: Story): boolean => IN_PROGRESS.has(story.status);
 
@@ -46,13 +46,10 @@ const STAGE_SHORT: Record<StoryStatus, string> = {
   failed: 'Stopped',
 };
 
-/** The four stages in the order they run. */
-const STAGE_ORDER: StoryStatus[] = ['writing', 'proofreading', 'glossing', 'checking'];
-
 /** The current stage in a sentence, with a percentage when the stage reports one. */
 export function stageText(story: Story): string {
   const base = STAGE_TEXT[story.status];
-  if ((story.status === 'glossing' || story.status === 'checking') && story.progress !== undefined && story.progress > 0) {
+  if (COUNTED_STAGES.has(story.status as Stage) && story.progress !== undefined && story.progress > 0) {
     return `${base}, ${Math.round(story.progress * 100)}%`;
   }
   return base;
@@ -66,9 +63,9 @@ export const stageShort = (story: Story): string => STAGE_SHORT[story.status];
  * and every running stage shows at least a sliver, so the bar never looks stuck at a stage boundary.
  */
 export function overallProgress(story: Story): number {
-  const i = STAGE_ORDER.indexOf(story.status);
+  const i = (STAGES as readonly StoryStatus[]).indexOf(story.status);
   if (i < 0) return story.status === 'ready' ? 1 : 0.03;
-  return Math.min(1, (i + Math.max(0.08, story.progress ?? 0.35)) / STAGE_ORDER.length);
+  return Math.min(1, (i + Math.max(0.08, story.progress ?? 0.35)) / STAGES.length);
 }
 
 /* ------------------------------ library views ----------------------------- */

@@ -22,9 +22,10 @@ reader:
   in a header rather than the URL, and the Zod schema reduced to the JSON
   Schema keywords Gemini supports.
 
-`ai/providers.ts` maps each provider to its `connect` and `verify`, loaded on
-demand. A story remembers its model, and the model decides the provider and
-the key (`catalog.ts`).
+`ai/providers.ts` maps each provider to its `connect`, `verify` and
+`listModels`, loaded on demand. The Library receives that registry and is the
+only caller of it. A story remembers its model, and the model decides the
+provider and the key (`catalog.ts`).
 
 ## Alternatives rejected
 

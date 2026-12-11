@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { AiCaller } from '../src/lib/ai/caller';
-import { createLibrary, storiesWithoutCover, type LibraryDeps, type LibraryStorage, type TabSync, type SyncMessage } from '../src/lib/library';
+import { StoryError } from '../src/lib/ai/caller';
+import { createLibrary, recoverInterrupted, storiesWithoutCover, type LibraryDeps, type LibraryStorage, type TabSync, type SyncMessage } from '../src/lib/library';
 import { dayKey } from '../src/lib/streak';
 import type { Shelf, Story } from '../src/lib/types';
-import { defaultQuiz, fakeAi } from './fake-model';
+import { defaultQuiz, fakeAi, fakeProviders } from './fake-model';
 import { DEFAULTS, memoryStorage } from './memory-storage';
 
 /** The fake model, but every call waits until the test releases it, so the test can see what runs at once. */
@@ -44,11 +45,11 @@ function library(storage: LibraryStorage, ai: AiCaller, concurrency = 2, sync?: 
     concurrency,
     sync,
     drawCover,
-    connect: async (provider, key, model) => {
+    providers: fakeProviders(async (provider, key, model) => {
       models.push(model);
       connections.push({ provider, key, model });
       return ai;
-    },
+    }),
   });
   return { lib, models, connections };
 }
@@ -431,5 +432,70 @@ describe('cover pictures', () => {
     await until(() => all(lib).every((s) => s.status === 'ready' && s.cover?.state === 'ready'), () => release.splice(0).forEach((go) => go()));
     expect(mem.covers.has(painting.id)).toBe(false);
     expect(lib.getState().stories[painting.id]).toBeUndefined();
+  });
+});
+
+describe('library and the providers', () => {
+  it('checks a key with its provider, against the selected model or the provider default, before saving it', async () => {
+    const mem = memoryStorage({ settings: { model: 'claude-opus-5-5' } });
+    const checked: string[] = [];
+    const lib = createLibrary({
+      storage: mem.storage,
+      providers: fakeProviders(async () => fakeAi({}).ai, {
+        claude: { verify: async (key, model) => void checked.push(`claude:${key}:${model}`) },
+        gemini: {
+          verify: async (key, model) => {
+            checked.push(`gemini:${key}:${model}`);
+            if (key === 'bad') throw new StoryError('auth', 'The Gemini API key was rejected.');
+          },
+        },
+      }),
+    });
+    await lib.getState().init();
+
+    await lib.getState().saveApiKey('claude', '  sk-claude  ');
+    await lib.getState().saveApiKey('gemini', 'g-key');
+    await expect(lib.getState().saveApiKey('gemini', 'bad')).rejects.toThrow(/rejected/);
+    await expect(lib.getState().saveApiKey('claude', '   ')).rejects.toThrow(/Paste/);
+
+    expect(checked).toEqual(['claude:sk-claude:claude-opus-5-5', 'gemini:g-key:gemini-4-carbon', 'gemini:bad:gemini-4-carbon']);
+    expect(lib.getState().settings).toMatchObject({ apiKey: 'sk-claude', geminiKey: 'g-key' });
+    expect(mem.storage.loadSettings()).toMatchObject({ apiKey: 'sk-claude', geminiKey: 'g-key' });
+  });
+
+  it('keeps the models a provider reports, and counts the new ones and the ones no longer offered', async () => {
+    const mem = memoryStorage({ settings: { apiKey: 'k' } });
+    const lib = createLibrary({
+      storage: mem.storage,
+      providers: fakeProviders(async () => fakeAi({}).ai, {
+        claude: { listModels: async () => [{ id: 'claude-opus-5-5', label: 'Opus' }, { id: 'claude-next', label: 'Next' }] },
+      }),
+    });
+    await lib.getState().init();
+
+    // Every catalogue model but Opus is no longer reported; one model is new.
+    const result = await lib.getState().refreshModels('claude');
+    expect(result).toEqual({ added: 1, gone: 3 });
+    expect(lib.getState().settings.remoteModels.claude?.map((m) => m.id)).toEqual(['claude-opus-5-5', 'claude-next']);
+    // Asked again, nothing is new.
+    expect(await lib.getState().refreshModels('claude')).toEqual({ added: 0, gone: 3 });
+    await expect(lib.getState().refreshModels('gemini')).rejects.toThrow(/Add a Gemini key/);
+  });
+});
+
+describe('recovering work interrupted by closing the app', () => {
+  const base: Omit<Story, 'status'> = { id: 's', shelfId: 'x', level: 'A1', length: 'short', topic: { kind: 'surprise' }, topicLabel: 'Surprise', title: 'T', summary: '', sentences: [], usage: { input: 0, output: 0 }, model: 'm', createdAt: 0 };
+  const question = { question: 'Q', questionTranslation: 'Q', answer: 'A', answerTranslation: 'A' };
+
+  it('stops a story being made, forgets a picture being drawn and rolls questions back', () => {
+    expect(recoverInterrupted({ ...base, status: 'glossing', progress: 0.5 })).toMatchObject({ status: 'failed', progress: undefined, error: expect.stringMatching(/Resume/) });
+    expect(recoverInterrupted({ ...base, status: 'ready', cover: { state: 'drawing' } }).cover).toBeUndefined();
+    expect(recoverInterrupted({ ...base, status: 'ready', quiz: { state: 'making', questions: [question] } }).quiz).toEqual({ state: 'ready', questions: [question] });
+    expect(recoverInterrupted({ ...base, status: 'ready', quiz: { state: 'making', questions: [] } }).quiz).toBeUndefined();
+  });
+
+  it('leaves a story with nothing under way as the same object', () => {
+    const story: Story = { ...base, status: 'ready', cover: { state: 'ready' } };
+    expect(recoverInterrupted(story)).toBe(story);
   });
 });

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { asStoryError, parseReply, StoryError, type AiCaller } from '../src/lib/ai/caller';
 import { createLibrary } from '../src/lib/library';
 import { clearLog, installCrashLogging, log, logEntries, logText, MAX_ENTRIES } from '../src/lib/log';
-import { fakeAi } from './fake-model';
+import { fakeAi, fakeProviders } from './fake-model';
 import { memoryStorage } from './memory-storage';
 
 const CLAUDE_KEY = 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789';
@@ -103,7 +103,7 @@ describe('errors keep what really went wrong', () => {
 describe('the library logs its boundaries', () => {
   it('logs one line for each finished story', async () => {
     const mem = memoryStorage({ settings: { apiKey: 'key' } });
-    const lib = createLibrary({ storage: mem.storage, connect: async () => fakeAi({}).ai });
+    const lib = createLibrary({ storage: mem.storage, providers: fakeProviders(async () => fakeAi({}).ai) });
     await lib.getState().init();
     lib.getState().createShelf('is', 'en', 'A1');
     await until(() => logEntries().filter((e) => e.event === 'story.finished').length === 3);
@@ -119,7 +119,7 @@ describe('the library logs its boundaries', () => {
     const broken: AiCaller = async () => {
       throw new TypeError('boom inside the pipeline');
     };
-    const lib = createLibrary({ storage: mem.storage, connect: async () => broken });
+    const lib = createLibrary({ storage: mem.storage, providers: fakeProviders(async () => broken) });
     await lib.getState().init();
     lib.getState().createShelf('is', 'en', 'A1');
     await until(() => Object.values(lib.getState().stories).every((s) => s.status === 'failed'));
@@ -137,7 +137,7 @@ describe('the library logs its boundaries', () => {
     const limited: AiCaller = async () => {
       throw new StoryError('rate', 'Wait a minute, then resume.');
     };
-    const lib = createLibrary({ storage: mem.storage, connect: async () => limited });
+    const lib = createLibrary({ storage: mem.storage, providers: fakeProviders(async () => limited) });
     await lib.getState().init();
     lib.getState().createShelf('is', 'en', 'A1');
     await until(() => logEntries().some((e) => e.event === 'story.failed'));
@@ -149,7 +149,7 @@ describe('the library logs its boundaries', () => {
     mem.storage.saveShelf = async () => {
       throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
     };
-    const lib = createLibrary({ storage: mem.storage, connect: async () => fakeAi({}).ai });
+    const lib = createLibrary({ storage: mem.storage, providers: fakeProviders(async () => fakeAi({}).ai) });
     await lib.getState().init();
     const shelf = lib.getState().createShelf('is', 'en', 'A1');
     await until(() => logEntries().some((e) => e.event === 'storage.write_failed'));
@@ -164,7 +164,7 @@ describe('the library logs its boundaries', () => {
     mem.storage.loadLibrary = async () => {
       throw new DOMException('A mutation operation was attempted on a database that did not allow mutations.', 'InvalidStateError');
     };
-    const lib = createLibrary({ storage: mem.storage, connect: async () => fakeAi({}).ai });
+    const lib = createLibrary({ storage: mem.storage, providers: fakeProviders(async () => fakeAi({}).ai) });
     await lib.getState().init();
     expect(lib.getState().ready).toBe(true);
     expect(last()).toMatchObject({ level: 'error', event: 'storage.load_failed' });
@@ -172,7 +172,7 @@ describe('the library logs its boundaries', () => {
 
   it('erasing everything also erases the log', async () => {
     const mem = memoryStorage({ settings: { apiKey: 'key' } });
-    const lib = createLibrary({ storage: mem.storage, connect: async () => fakeAi({}).ai });
+    const lib = createLibrary({ storage: mem.storage, providers: fakeProviders(async () => fakeAi({}).ai) });
     await lib.getState().init();
     log.warn('something');
     await lib.getState().eraseEverything();

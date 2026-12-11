@@ -2,7 +2,6 @@ import { ApiKeyField } from '../components/ApiKeyField';
 import { ConfirmButton, Icon, InterestPicker, Screen } from '../components/parts';
 import { ProviderSwitch } from '../components/ProviderSwitch';
 import { useState } from 'react';
-import { PROVIDER_API } from '../lib/ai/providers';
 import { keyOf, modelChoices, PROVIDERS, providerOf, type Provider } from '../lib/catalog';
 import { storiesWithoutCover } from '../lib/library';
 import { logText } from '../lib/log';
@@ -29,24 +28,15 @@ function ModelRow({ id, label, blurb, gone = false }: { id: string; label: strin
 
 /** Asks the provider which models the saved key can use now, so new models can be picked and retired ones are marked. */
 function RefreshModels({ provider }: { provider: Provider }) {
-  const settings = useStore((s) => s.settings);
-  const updateSettings = useStore((s) => s.updateSettings);
+  const hasKey = useStore((s) => keyOf(s.settings, provider) !== '');
+  const refreshModels = useStore((s) => s.refreshModels);
   const [state, setState] = useState<{ busy: boolean; message: string; error: boolean }>({ busy: false, message: '', error: false });
-  const key = keyOf(settings, provider);
   const name = PROVIDERS[provider].name;
 
   const refresh = async () => {
     setState({ busy: true, message: '', error: false });
     try {
-      const before = new Set(modelChoices(provider, settings.remoteModels[provider]).map((m) => m.id));
-      const remote = await PROVIDER_API[provider].listModels(key);
-      if (remote.length === 0) throw new Error(`${name} reported no models for this key.`);
-      // Read the settings again: they may have changed while the request was out.
-      const latest = useStore.getState().settings;
-      updateSettings({ remoteModels: { ...latest.remoteModels, [provider]: remote } });
-      const after = modelChoices(provider, remote);
-      const added = after.filter((m) => !before.has(m.id)).length;
-      const gone = after.filter((m) => m.status === 'gone').length;
+      const { added, gone } = await refreshModels(provider);
       const parts = [added ? `${added} new` : 'no new models', gone ? `${gone} no longer offered` : ''].filter(Boolean);
       setState({ busy: false, message: `Up to date: ${parts.join(', ')}.`, error: false });
     } catch (failure) {
@@ -56,11 +46,11 @@ function RefreshModels({ provider }: { provider: Provider }) {
 
   return (
     <div className="refresh-models">
-      <button type="button" className="btn small" onClick={() => void refresh()} disabled={!key || state.busy}>
+      <button type="button" className="btn small" onClick={() => void refresh()} disabled={!hasKey || state.busy}>
         <Icon name="refresh" size={17} />
         {state.busy ? 'Checking…' : 'Refresh list'}
       </button>
-      {!key && <span className="hint">Add a {name} key first.</span>}
+      {!hasKey && <span className="hint">Add a {name} key first.</span>}
       {state.message && (
         <span className={state.error ? 'error small' : 'hint'} role="status">
           {state.message}

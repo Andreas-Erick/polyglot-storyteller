@@ -1,4 +1,6 @@
 import type { AiCaller, AiRequest } from '../src/lib/ai/caller';
+import type { ProviderApi } from '../src/lib/ai/providers';
+import type { Provider } from '../src/lib/catalog';
 import { AuthorSchema, GlossCheckSchema, GlossSchema, ProofSchema, QuizSchema } from '../src/lib/ai/schemas';
 
 /** A stand-in for Claude: answers each of the four pipeline prompts with predictable, schema-valid replies. */
@@ -72,4 +74,21 @@ export function defaultQuiz() {
       { question: 'Er hún glöð?', question_translation: 'Ist sie froh?', answer: 'Já.', answer_translation: 'Ja.' },
     ],
   };
+}
+
+/**
+ * A provider registry for the library in which every provider connects to the given caller. `overrides` replaces
+ * what one provider does, to script key checks and model lists.
+ */
+export function fakeProviders(
+  connect: (provider: Provider, apiKey: string, model: string) => Promise<AiCaller>,
+  overrides: Partial<Record<Provider, Partial<ProviderApi>>> = {},
+): Record<Provider, ProviderApi> {
+  const entry = (provider: Provider): ProviderApi => ({
+    connect: (apiKey, model) => connect(provider, apiKey, model),
+    verify: async () => {},
+    listModels: async () => [],
+    ...overrides[provider],
+  });
+  return { claude: entry('claude'), gemini: entry('gemini') };
 }
